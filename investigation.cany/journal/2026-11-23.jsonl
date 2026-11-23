@@ -1,0 +1,3 @@
+{"caller":"mcp","duration_ms":0,"kind":"tool_call","ok":true,"params":{},"time":"2026-11-23T20:28:53Z","tool":"core_investigation_show","ts":1795465733}
+{"caller":"mcp","duration_ms":4048,"kind":"tool_call","ok":true,"params":{},"time":"2026-11-23T20:36:21Z","tool":"rebuild_check","ts":1795466181}
+{"caller":"mcp","duration_ms":5,"kind":"tool_call","ok":true,"params":{"probes":["Ask the person for a screenshot of the original running"],"question":"What does the original app's layout, colours and exact controls look like? (no reference pictures were provided)","severity":"medium"},"time":"2026-11-23T20:36:24Z","tool":"core_unknown_add","ts":1795466184}

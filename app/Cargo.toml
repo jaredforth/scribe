@@ -1,0 +1,18 @@
+[package]
+name = "transcribe_rs"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+eframe = "0.29"
+cpal = "0.15"
+rustfft = "6"
+rfd = "0.15"
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+serde = { version = "1", features = ["derive"] }
+symphonia = { version = "0.5", features = ["all"] }
+winit = "0.30"
+
+[profile.dev]
+opt-level = 2

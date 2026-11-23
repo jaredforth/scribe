@@ -1,0 +1,13 @@
+{
+  "id": "unk_8967038f4506ca70",
+  "revision": 1,
+  "question": "What does the original app's layout, colours and exact controls look like? (no reference pictures were provided)",
+  "severity": "medium",
+  "domain": "general",
+  "status": "open",
+  "probes": [
+    "Ask the person for a screenshot of the original running"
+  ],
+  "evidence_for": [],
+  "evidence_against": []
+}
