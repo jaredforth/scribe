@@ -766,7 +766,11 @@ fn main() -> eframe::Result<()> {
     let mut open = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
-        if a == "--screenshot" { shot = it.next().map(PathBuf::from); } else if !a.starts_with("--") { open = Some(PathBuf::from(a)); }
+        if a == "--write-icon" {
+            let i = icon();
+            image::RgbaImage::from_raw(i.width, i.height, i.rgba).unwrap().save(it.next().expect("path")).unwrap();
+            return Ok(());
+        } else if a == "--screenshot" { shot = it.next().map(PathBuf::from); } else if !a.starts_with("--") { open = Some(PathBuf::from(a)); }
     }
     let mut vb = egui::ViewportBuilder::default().with_icon(icon()).with_inner_size([1280.0, 800.0]).with_min_inner_size([900.0, 560.0]).with_title("Scribe");
     let mut opts = eframe::NativeOptions::default();
