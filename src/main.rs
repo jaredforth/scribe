@@ -11,11 +11,11 @@ use std::time::Instant;
 
 const GUTTER: f32 = 52.0;
 // Design tokens: near-black surfaces, off-white type, one quiet accent.
-const BG: Color32 = Color32::from_rgb(10, 10, 11);
-const PANEL: Color32 = Color32::from_rgb(18, 18, 20);
-const RAISED: Color32 = Color32::from_rgb(28, 28, 31);
+const BG: Color32 = Color32::from_rgb(13, 14, 15); // #0d0e0f
+const PANEL: Color32 = Color32::from_rgb(19, 20, 22);
+const RAISED: Color32 = Color32::from_rgb(24, 25, 27); // #18191b
 const BORDER: Color32 = Color32::from_rgb(44, 44, 48);
-const TEXT: Color32 = Color32::from_rgb(240, 240, 236);
+const TEXT: Color32 = Color32::from_rgb(241, 231, 209); // warm cream #f1e7d1
 const MUTED: Color32 = Color32::from_rgb(138, 138, 146);
 const ACCENT: Color32 = Color32::from_rgb(132, 150, 178);
 const MARKER: Color32 = Color32::from_rgb(255, 205, 80);
