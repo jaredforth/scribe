@@ -844,7 +844,8 @@ impl App {
                 });
                 ui.add_space(12.0);
                 if ui.add(kb(ctx, "⏮", Act::PrevMarker)).on_hover_text(tip(ctx, "Previous marker", Act::PrevMarker)).clicked() { self.jump_marker(-1); }
-                let play = egui::Button::new(egui::RichText::new(if self.p.playing { "⏸" } else { "▶" }).size(16.0).color(Color32::BLACK)).fill(ACCENT).rounding(20.0).min_size(vec2(48.0, 48.0)).shortcut_text(keytext(ctx, Act::PlayPause));
+                // the key is part of the label (not shortcut_text, which is always grey) so it stays black on the accent fill
+                let play = egui::Button::new(egui::RichText::new(format!("{}   {}", if self.p.playing { "⏸" } else { "▶" }, keytext(ctx, Act::PlayPause))).size(15.0).color(Color32::BLACK)).fill(ACCENT).rounding(24.0).min_size(vec2(48.0, 48.0));
                 if ui.add(play).on_hover_text(tip(ctx, "Play / pause", Act::PlayPause)).clicked() { self.toggle_play(); }
                 if ui.add(kb(ctx, "⏹", Act::Stop)).on_hover_text(tip(ctx, "Stop", Act::Stop)).clicked() { self.stop(); }
                 if ui.add(kb(ctx, "⏭", Act::NextMarker)).on_hover_text(tip(ctx, "Next marker", Act::NextMarker)).clicked() { self.jump_marker(1); }
