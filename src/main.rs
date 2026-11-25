@@ -78,7 +78,7 @@ enum Act {
     SpeedUp, SpeedDown, SpeedReset, PitchUp, PitchDown, CentsUp, CentsDown, PitchReset,
     VolUp, VolDown, BassFocus, EqFlat,
     Open, Demo, Save, Timestamp, Help,
-    ToggleFollow, ToggleWave, ToggleRoll, TogglePitch,
+    More, ToggleFollow, ToggleWave, ToggleRoll, TogglePitch,
     TabMarkers, TabNotes, TabEq,
 }
 
@@ -136,6 +136,7 @@ static KEYS: &[Entry] = &[
     e(Act::ToggleWave, N, Key::W, "Waveform", "View"),
     e(Act::ToggleRoll, N, Key::P, "Piano roll", "View"),
     e(Act::TogglePitch, N, Key::T, "Pitch & level row", "View"),
+    e(Act::More, N, Key::X, "More menu", "File"),
     e(Act::Open, CM, Key::O, "Open audio", "File"),
     e(Act::Demo, CM, Key::D, "Load demo tune", "File"),
     e(Act::Save, CM, Key::S, "Save markers & notes", "File"),
@@ -251,6 +252,7 @@ struct App {
     show_roll: bool,
     show_tuning: bool,
     show_help: bool,
+    show_more: bool,
     keys: Vec<&'static Entry>,
     semis: i32,
     cents: f32,
@@ -285,7 +287,7 @@ impl App {
         let mut a = App {
             player, picker, separate, audio: None, path: None, name: String::new(), analysis: None, rx: None, bass_rx: None, bass_started: false, loader: None,
             p: Params::default(), pos: 0.0, level: 0.0, vstart: 0.0, vlen: 10.0, sel: None, anchor: 0.0, follow: true,
-            show_wave: true, show_roll: shot.is_some(), show_tuning: false, show_help: false, keys: sorted_keys(), semis: 0, cents: 0.0,
+            show_wave: true, show_roll: shot.is_some(), show_tuning: false, show_help: false, show_more: false, keys: sorted_keys(), semis: 0, cents: 0.0,
             markers: vec![], notes_text: String::new(), tab: Tab::Markers, dirty: false, last_save: Instant::now(),
             status, shot, frame: 0, shot_sent: false,
         };
@@ -613,7 +615,7 @@ impl App {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.show_help && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) { self.show_help = false; return; }
+        if (self.show_help || self.show_more) && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) { self.show_help = false; self.show_more = false; return; }
         let typing = ctx.wants_keyboard_input();
         let mut fired = vec![];
         ctx.input_mut(|i| {
@@ -679,6 +681,7 @@ impl App {
             Save => self.save_sidecar(),
             Timestamp => { self.tab = Tab::Notes; self.insert_timestamp(); }
             Help => self.show_help = !self.show_help,
+            More => self.show_more = !self.show_more,
             ToggleFollow => self.follow = !self.follow,
             ToggleWave => self.show_wave = !self.show_wave,
             ToggleRoll => self.show_roll = !self.show_roll,
@@ -831,17 +834,25 @@ impl App {
             ui.horizontal(|ui| {
                 ui.set_min_height(48.0); // the round play button is the tallest item; fixing the row height centres everything before it too
                 if ui.add(kb(ctx, "Open", Act::Open)).on_hover_text(tip(ctx, "Open audio", Act::Open)).clicked() { self.open_dialog(); }
-                ui.menu_button("More", |ui| {
-                    if ui.add(egui::Button::new("Load demo tune").shortcut_text(keytext(ctx, Act::Demo))).clicked() { ui.close_menu(); self.load_demo(); }
-                    if ui.add(egui::Button::new("Save markers & notes").shortcut_text(keytext(ctx, Act::Save))).clicked() { ui.close_menu(); self.save_sidecar(); }
-                    if ui.add(egui::Button::new("Keyboard shortcuts").shortcut_text(keytext(ctx, Act::Help))).clicked() { ui.close_menu(); self.show_help = true; }
-                    ui.separator();
-                    let lbl = |t: &str, a: Act| format!("{t}   {}", keytext(ctx, a));
-                    ui.checkbox(&mut self.follow, lbl("Follow playhead", Act::ToggleFollow));
-                    ui.checkbox(&mut self.show_tuning, lbl("Pitch & level", Act::TogglePitch));
-                    ui.checkbox(&mut self.show_wave, lbl("Waveform", Act::ToggleWave));
-                    ui.checkbox(&mut self.show_roll, lbl("Piano roll", Act::ToggleRoll));
-                });
+                let more = ui.add(kb(ctx, "More", Act::More));
+                if more.clicked() { self.show_more = !self.show_more; }
+                if self.show_more {
+                    let menu = egui::Area::new(egui::Id::new("more_menu")).order(egui::Order::Foreground).fixed_pos(more.rect.left_bottom() + vec2(0.0, 4.0)).show(ctx, |ui| {
+                        egui::Frame::menu(ui.style()).inner_margin(8.0).show(ui, |ui| {
+                            ui.set_min_width(240.0);
+                            if ui.add(egui::Button::new("Load demo tune").shortcut_text(keytext(ctx, Act::Demo))).clicked() { self.show_more = false; self.load_demo(); }
+                            if ui.add(egui::Button::new("Save markers & notes").shortcut_text(keytext(ctx, Act::Save))).clicked() { self.show_more = false; self.save_sidecar(); }
+                            if ui.add(egui::Button::new("Keyboard shortcuts").shortcut_text(keytext(ctx, Act::Help))).clicked() { self.show_more = false; self.show_help = true; }
+                            ui.separator();
+                            let lbl = |t: &str, a: Act| format!("{t}   {}", keytext(ctx, a));
+                            ui.checkbox(&mut self.follow, lbl("Follow playhead", Act::ToggleFollow));
+                            ui.checkbox(&mut self.show_tuning, lbl("Pitch & level", Act::TogglePitch));
+                            ui.checkbox(&mut self.show_wave, lbl("Waveform", Act::ToggleWave));
+                            ui.checkbox(&mut self.show_roll, lbl("Piano roll", Act::ToggleRoll));
+                        });
+                    });
+                    if ctx.input(|i| i.pointer.any_click()) && !menu.response.hovered() && !more.hovered() { self.show_more = false; }
+                }
                 ui.add_space(12.0);
                 if ui.add(kb(ctx, "⏮", Act::PrevMarker)).on_hover_text(tip(ctx, "Previous marker", Act::PrevMarker)).clicked() { self.jump_marker(-1); }
                 // the key is part of the label (not shortcut_text, which is always grey) so it stays black on the accent fill

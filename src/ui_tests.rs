@@ -737,3 +737,36 @@ fn marker_rows_jump_and_loop_to_the_next_marker() {
     h.click_with(lp, PointerButton::Primary);
     assert_eq!((h.app.pos, h.app.p.loop_a, h.app.p.loop_b, h.app.p.looping), (3.0, 3.0, 6.0, true));
 }
+
+#[test]
+fn more_menu_opens_with_its_key_runs_items_and_closes() {
+    let mut h = H::demo();
+    h.press(Key::X, Modifiers::NONE);
+    assert!(h.app.show_more);
+    h.frame();
+    for (label, check) in [("Keyboard shortcuts", 0), ("Save markers & notes", 1), ("Load demo tune", 2)] {
+        h.app.show_more = true;
+        h.frame();
+        let p = h.find(label, 0.0).unwrap_or_else(|| panic!("menu item {label}"));
+        h.click_with(p, PointerButton::Primary);
+        assert!(!h.app.show_more, "{label} closes the menu");
+        if check == 0 { assert!(h.app.show_help); h.app.show_help = false; }
+        if check == 2 { assert_eq!(h.app.name, "Demo tune (synthesized)"); }
+    }
+    // Esc closes the menu without stopping playback
+    h.app.show_more = true;
+    h.app.p.playing = true;
+    h.press(Key::Escape, Modifiers::NONE);
+    assert!(!h.app.show_more);
+    // clicking elsewhere closes it too
+    h.app.show_more = true;
+    h.frame();
+    h.click(600.0, 500.0);
+    assert!(!h.app.show_more);
+    // the button toggles it
+    let more = h.find("More", 0.0).unwrap();
+    h.click_with(more, PointerButton::Primary);
+    assert!(h.app.show_more);
+    h.click_with(more, PointerButton::Primary);
+    assert!(!h.app.show_more);
+}
