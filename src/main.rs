@@ -76,7 +76,7 @@ enum Act {
     Loop, SetLoopA, SetLoopB, LoopSel, LoopWhole, LoopSection, AddMarker, DelMarker,
     ZoomIn, ZoomOut, Fit, PanLeft, PanRight,
     SpeedUp, SpeedDown, SpeedReset, PitchUp, PitchDown, CentsUp, CentsDown, PitchReset,
-    VolUp, VolDown, VocalCut, Mono, BassFocus, EqFlat,
+    VolUp, VolDown, BassFocus, EqFlat,
     Open, Demo, Save, Timestamp, Help,
     ToggleEq, ToggleFollow, ToggleWave, ToggleRoll, TogglePitch,
     TabMarkers, TabNotes, TabEq,
@@ -127,8 +127,6 @@ static KEYS: &[Entry] = &[
     e(Act::PitchReset, SH, Key::R, "Reset pitch", "Speed & pitch"),
     e(Act::VolUp, CM, Key::ArrowUp, "Volume up", "Sound"),
     e(Act::VolDown, CM, Key::ArrowDown, "Volume down", "Sound"),
-    e(Act::VocalCut, N, Key::C, "Reduce centre (vocals)", "Sound"),
-    e(Act::Mono, N, Key::N, "Mono", "Sound"),
     e(Act::BassFocus, N, Key::B, "Bass focus (isolate bass)", "Sound"),
     e(Act::EqFlat, SH, Key::E, "Flatten EQ", "Sound"),
     e(Act::ToggleEq, N, Key::E, "Show / hide EQ panel", "Panels"),
@@ -672,8 +670,6 @@ impl App {
             PitchReset => { self.semis = 0; self.cents = 0.0; self.apply_pitch(); }
             VolUp => self.p.volume = (self.p.volume + 0.05).min(1.5),
             VolDown => self.p.volume = (self.p.volume - 0.05).max(0.0),
-            VocalCut => self.p.vocal_cut = !self.p.vocal_cut,
-            Mono => self.p.mono = !self.p.mono,
             BassFocus => self.p.bass_focus = !self.p.bass_focus,
             EqFlat => self.p.eq = [0.0; 5],
             Open => self.open_dialog(),
@@ -741,10 +737,8 @@ impl App {
         ui.separator();
         caption(ui, "Output");
         ui.add(egui::Slider::new(&mut self.p.volume, 0.0..=1.5).text(format!("Volume ({}/{})", keytext(ui.ctx(), Act::VolDown), keytext(ui.ctx(), Act::VolUp))));
-        ui.checkbox(&mut self.p.vocal_cut, format!("Reduce centre (vocals)   {}", keytext(ui.ctx(), Act::VocalCut)));
         let wait = if self.bass_rx.is_some() { " (separating…)" } else { "" };
         ui.checkbox(&mut self.p.bass_focus, format!("Bass focus{wait}   {}", keytext(ui.ctx(), Act::BassFocus)));
-        ui.checkbox(&mut self.p.mono, format!("Mono   {}", keytext(ui.ctx(), Act::Mono)));
     }
 
     fn notes_tab(&mut self, ui: &mut egui::Ui) {

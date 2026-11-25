@@ -128,7 +128,7 @@ fn shortcut_labels_show_symbols_and_names() {
     assert_eq!(keytext(&ctx, Act::PitchUp), "⇧↑");
     assert_eq!(keytext(&ctx, Act::CentsUp), "⌥↑");
     assert_eq!(keytext(&ctx, Act::Help), "?");
-    assert_eq!(tip(&ctx, "Mono", Act::Mono), "Mono  (N)");
+    assert_eq!(tip(&ctx, "Bass focus", Act::BassFocus), "Bass focus  (B)");
     for k in KEYS { assert!(!shown(&ctx, k).is_empty(), "{}", k.label); }
     // every key kind the table uses must render without falling back to a debug name
     let all: std::collections::HashSet<String> = KEYS.iter().map(|k| shown(&ctx, k)).collect();
@@ -405,12 +405,8 @@ fn speed_pitch_and_volume_stay_in_range() {
 }
 
 #[test]
-fn sound_toggles_and_eq_flatten() {
+fn eq_flatten_resets_every_band() {
     let mut h = H::demo();
-    h.app.run(Act::VocalCut); h.app.run(Act::Mono);
-    assert!(h.app.p.vocal_cut && h.app.p.mono);
-    h.app.run(Act::VocalCut); h.app.run(Act::Mono);
-    assert!(!h.app.p.vocal_cut && !h.app.p.mono);
     h.app.p.eq = [3.0; 5];
     h.app.run(Act::EqFlat);
     assert_eq!(h.app.p.eq, [0.0; 5]);
