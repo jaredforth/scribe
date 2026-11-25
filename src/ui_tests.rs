@@ -34,11 +34,10 @@ impl H {
         style(&ctx);
         H { ctx, app, t: 0.0, texts: vec![] }
     }
-    /// A harness with the demo tune loaded and analysed, in the given mode.
-    fn demo(mode: Mode) -> H {
+    /// A harness with the demo tune loaded and analysed.
+    fn demo() -> H {
         let mut h = H::new();
         h.app.load_demo();
-        h.app.mode = mode;
         h.until(|a| a.analysis.is_some());
         h
     }
@@ -126,10 +125,10 @@ fn time_formatting() {
 fn shortcut_labels_show_symbols_and_names() {
     let ctx = egui::Context::default();
     assert_eq!(keytext(&ctx, Act::Open), "⌘O");
-    assert_eq!(keytext(&ctx, Act::PitchUp), "⇧↑");
-    assert_eq!(keytext(&ctx, Act::CentsUp), "⌥↑");
+    assert_eq!(keytext(&ctx, Act::PitchUp), "Shift+↑");
+    assert_eq!(keytext(&ctx, Act::CentsUp), "Opt+↑");
     assert_eq!(keytext(&ctx, Act::Help), "?");
-    assert_eq!(tip(&ctx, "Mono", Act::Mono), "Mono  (N)");
+    assert_eq!(tip(&ctx, "Bass focus", Act::BassFocus), "Bass focus  (B)");
     for k in KEYS { assert!(!shown(&ctx, k).is_empty(), "{}", k.label); }
     // every key kind the table uses must render without falling back to a debug name
     let all: std::collections::HashSet<String> = KEYS.iter().map(|k| shown(&ctx, k)).collect();
@@ -175,7 +174,9 @@ fn start_state_and_status_from_a_missing_audio_device() {
     let mut o = os(stub_bass);
     o.player = Player::with_stream(|_| Err("none".into()));
     let a = App::new(o, None, None);
-    assert_eq!((a.mode == Mode::Minimal, a.dur()), (true, 0.0));
+    assert_eq!(a.dur(), 0.0);
+    assert!(!a.show_roll, "the piano roll starts hidden");
+    assert!(!a.show_tuning, "the pitch and level row starts hidden");
     assert_eq!(a.status, "No audio output: none");
 }
 
@@ -261,14 +262,14 @@ fn loop_is_saved_only_while_active() {
 
 #[test]
 fn saving_without_a_file_does_nothing() {
-    let mut h = H::demo(Mode::Minimal);
+    let mut h = H::demo();
     h.app.run(Act::Save);
     assert!(h.app.sidecar_path().is_none() && !h.app.dirty);
 }
 
 #[test]
 fn playhead_seeking_and_markers() {
-    let mut h = H::demo(Mode::Assisted);
+    let mut h = H::demo();
     let d = h.app.dur();
     h.app.markers.clear();
     h.app.run(Act::Start);
@@ -308,7 +309,7 @@ fn playhead_seeking_and_markers() {
 
 #[test]
 fn loops_sections_and_selection() {
-    let mut h = H::demo(Mode::Minimal);
+    let mut h = H::demo();
     let d = h.app.dur();
     h.app.p.loop_b = 0.0;
     h.app.seek(2.0);
@@ -343,7 +344,7 @@ fn loops_sections_and_selection() {
 
 #[test]
 fn transport_toggles_and_stop_returns_to_the_selection() {
-    let mut h = H::demo(Mode::Minimal);
+    let mut h = H::demo();
     h.app.run(Act::PlayPause);
     assert!(h.app.p.playing);
     h.app.run(Act::PlayPause);
@@ -362,7 +363,7 @@ fn transport_toggles_and_stop_returns_to_the_selection() {
 
 #[test]
 fn view_zoom_pan_fit_and_clamping() {
-    let mut h = H::demo(Mode::Minimal);
+    let mut h = H::demo();
     let d = h.app.dur();
     h.app.run(Act::Fit);
     assert_eq!((h.app.vstart, h.app.vlen), (0.0, d));
@@ -383,7 +384,7 @@ fn view_zoom_pan_fit_and_clamping() {
 
 #[test]
 fn speed_pitch_and_volume_stay_in_range() {
-    let mut h = H::demo(Mode::Minimal);
+    let mut h = H::demo();
     for _ in 0..60 { h.app.run(Act::SpeedUp); }
     assert_eq!(h.app.p.speed, 2.0);
     for _ in 0..80 { h.app.run(Act::SpeedDown); }
@@ -404,34 +405,20 @@ fn speed_pitch_and_volume_stay_in_range() {
 }
 
 #[test]
-fn sound_toggles_and_eq_flatten() {
-    let mut h = H::demo(Mode::Minimal);
-    h.app.run(Act::VocalCut); h.app.run(Act::Mono);
-    assert!(h.app.p.vocal_cut && h.app.p.mono);
-    h.app.run(Act::VocalCut); h.app.run(Act::Mono);
-    assert!(!h.app.p.vocal_cut && !h.app.p.mono);
+fn eq_flatten_resets_every_band() {
+    let mut h = H::demo();
     h.app.p.eq = [3.0; 5];
     h.app.run(Act::EqFlat);
     assert_eq!(h.app.p.eq, [0.0; 5]);
 }
 
 #[test]
-fn panel_and_mode_toggles_respect_the_mode() {
-    let mut h = H::demo(Mode::Minimal);
-    let (w, s, r, t, l) = (h.app.show_wave, h.app.show_spec, h.app.show_roll, h.app.show_tuning, h.app.live_spec);
-    for a in [Act::ToggleWave, Act::ToggleSpec, Act::ToggleRoll, Act::TogglePitch, Act::LiveSpec, Act::TabChords] { h.app.run(a); }
-    assert_eq!((w, s, r, t, l), (h.app.show_wave, h.app.show_spec, h.app.show_roll, h.app.show_tuning, h.app.live_spec), "minimal mode ignores assisted toggles");
-    assert!(h.app.tab != Tab::Chords);
-    h.app.run(Act::ToggleMode);
-    assert!(h.app.mode == Mode::Assisted);
-    for a in [Act::ToggleWave, Act::ToggleSpec, Act::ToggleRoll, Act::TogglePitch, Act::LiveSpec, Act::TabChords] { h.app.run(a); }
-    assert_eq!((!w, !s, !r, !t, !l), (h.app.show_wave, h.app.show_spec, h.app.show_roll, h.app.show_tuning, h.app.live_spec));
-    assert!(h.app.tab == Tab::Chords);
-    h.app.run(Act::ToggleMode);
-    assert!(h.app.mode == Mode::Minimal);
-    h.app.run(Act::ToggleEq); assert!(h.app.show_eq);
-    h.app.run(Act::ToggleEq); assert!(!h.app.show_eq);
-    h.app.run(Act::TabEq); assert!(h.app.show_eq && h.app.tab == Tab::Eq);
+fn panel_toggles_and_tabs() {
+    let mut h = H::demo();
+    let (w, r, t) = (h.app.show_wave, h.app.show_roll, h.app.show_tuning);
+    for a in [Act::ToggleWave, Act::ToggleRoll, Act::TogglePitch] { h.app.run(a); }
+    assert_eq!((!w, !r, !t), (h.app.show_wave, h.app.show_roll, h.app.show_tuning));
+    h.app.run(Act::TabEq); assert!(h.app.tab == Tab::Eq);
     h.app.run(Act::TabMarkers); assert!(h.app.tab == Tab::Markers);
     h.app.run(Act::TabNotes); assert!(h.app.tab == Tab::Notes);
     let f = h.app.follow;
@@ -443,7 +430,7 @@ fn panel_and_mode_toggles_respect_the_mode() {
 
 #[test]
 fn timestamps_go_into_the_notes_on_their_own_lines() {
-    let mut h = H::demo(Mode::Minimal);
+    let mut h = H::demo();
     h.app.notes_text.clear();
     h.app.seek(65.0);
     h.app.pos = 65.0;
@@ -502,7 +489,7 @@ fn bass_focus_failure_switches_off_and_can_be_retried() {
 
 #[test]
 fn bass_focus_needs_a_file_on_disk() {
-    let mut h = H::demo(Mode::Minimal);
+    let mut h = H::demo();
     h.app.run(Act::BassFocus);
     h.frame();
     assert!(!h.app.p.bass_focus);
@@ -513,7 +500,7 @@ fn bass_focus_needs_a_file_on_disk() {
 
 #[test]
 fn every_shortcut_fires_through_the_real_key_path() {
-    let mut h = H::demo(Mode::Assisted);
+    let mut h = H::demo();
     for k in KEYS {
         if matches!(k.act, Act::Demo | Act::Open) { continue; }
         h.press(k.key, k.mods);
@@ -526,7 +513,7 @@ fn every_shortcut_fires_through_the_real_key_path() {
 
 #[test]
 fn typing_in_a_text_box_does_not_trigger_shortcuts() {
-    let mut h = H::demo(Mode::Minimal);
+    let mut h = H::demo();
     h.app.run(Act::TabNotes);
     h.frame();
     // focus the notes box, then press a plain letter key that is normally a shortcut
@@ -538,15 +525,14 @@ fn typing_in_a_text_box_does_not_trigger_shortcuts() {
 }
 
 #[test]
-fn both_modes_render_with_every_panel_state() {
-    for mode in [Mode::Minimal, Mode::Assisted] {
-        let mut h = H::demo(mode);
-        for tab in [Tab::Markers, Tab::Notes, Tab::Eq, Tab::Chords] {
+fn every_panel_state_renders() {
+    for roll in [false, true] {
+        let mut h = H::demo();
+        h.app.show_roll = roll;
+        for tab in [Tab::Markers, Tab::Notes, Tab::Eq] {
             h.app.tab = tab;
             for eq in [false, true] {
-                h.app.show_eq = eq;
                 for live in [false, true] {
-                    h.app.live_spec = live;
                     h.app.p.playing = live;
                     h.app.show_help = eq && live;
                     h.frame();
@@ -558,7 +544,7 @@ fn both_modes_render_with_every_panel_state() {
 
 #[test]
 fn rendering_with_a_selection_loop_markers_and_analysis_missing() {
-    let mut h = H::demo(Mode::Assisted);
+    let mut h = H::demo();
     h.app.markers = vec![Marker { t: 2.0, name: "A".into() }, Marker { t: 9.0, name: "B".into() }];
     h.app.sel = Some((3.0, 5.0));
     h.app.set_loop(1.0, 4.0);
@@ -566,7 +552,6 @@ fn rendering_with_a_selection_loop_markers_and_analysis_missing() {
     h.frame();
     assert!(!h.app.current_info().is_empty());
     h.app.analysis = None;
-    h.app.tab = Tab::Chords;
     h.frame();
     assert_eq!(h.app.current_info(), "");
     h.app.tab = Tab::Markers;
@@ -575,7 +560,7 @@ fn rendering_with_a_selection_loop_markers_and_analysis_missing() {
 
 #[test]
 fn current_info_names_the_chord_and_notes_at_the_playhead() {
-    let h = H::demo(Mode::Assisted);
+    let h = H::demo();
     let mut app = h.app;
     let c = app.analysis.as_ref().unwrap().chords.iter().find(|c| c.name != "N").unwrap();
     app.pos = (c.start + c.end) / 2.0;
@@ -586,7 +571,7 @@ fn current_info_names_the_chord_and_notes_at_the_playhead() {
 
 #[test]
 fn clicking_the_waveform_seeks_and_dragging_selects() {
-    let mut h = H::demo(Mode::Minimal);
+    let mut h = H::demo();
     h.frame();
     h.click(500.0, 300.0);
     assert!(h.app.pos > 0.0, "a click on the waveform moves the playhead");
@@ -599,7 +584,7 @@ fn clicking_the_waveform_seeks_and_dragging_selects() {
 
 #[test]
 fn scroll_and_pinch_zoom_and_pan_the_view() {
-    let mut h = H::demo(Mode::Minimal);
+    let mut h = H::demo();
     h.frame();
     let before = h.app.vlen;
     h.wheel(pos2(500.0, 300.0), vec2(0.0, 80.0), Modifiers::NONE);
@@ -610,7 +595,7 @@ fn scroll_and_pinch_zoom_and_pan_the_view() {
 
 #[test]
 fn right_click_menu_adds_markers_plays_and_loops() {
-    let mut h = H::demo(Mode::Minimal);
+    let mut h = H::demo();
     h.frame();
     h.drag(pos2(400.0, 300.0), pos2(700.0, 300.0));
     let (n, sel) = (h.app.markers.len(), h.app.sel);
@@ -624,15 +609,14 @@ fn right_click_menu_adds_markers_plays_and_loops() {
 
 #[test]
 fn sweeping_clicks_over_every_layout_reaches_all_widgets() {
-    for mode in [Mode::Minimal, Mode::Assisted] {
-        let mut h = H::demo(mode);
+    for roll in [false, true] {
+        let mut h = H::demo();
+        h.app.show_roll = roll;
         h.app.markers = vec![Marker { t: 1.0, name: "x".into() }, Marker { t: 5.0, name: "y".into() }];
         h.app.sel = Some((2.0, 3.0));
-        for (tab, eq) in [(Tab::Markers, false), (Tab::Notes, false), (Tab::Eq, true), (Tab::Chords, false)] {
+        for tab in [Tab::Markers, Tab::Notes, Tab::Eq] {
             h.app.tab = tab;
-            h.app.show_eq = eq;
             h.sweep(26.0);
-            h.app.mode = mode; // sweeps may flip the mode button; restore for the next tab
         }
         h.app.show_help = true;
         h.sweep(60.0);
@@ -641,9 +625,8 @@ fn sweeping_clicks_over_every_layout_reaches_all_widgets() {
 
 #[test]
 fn dragging_sliders_and_spectrum_controls() {
-    let mut h = H::demo(Mode::Assisted);
+    let mut h = H::demo();
     h.app.tab = Tab::Eq;
-    h.app.show_eq = true;
     h.frame();
     let mut y = 40.0;
     while y < 780.0 {
@@ -654,12 +637,11 @@ fn dragging_sliders_and_spectrum_controls() {
 }
 
 #[test]
-fn analysis_result_is_picked_up_and_chord_clicks_seek() {
-    let mut h = H::demo(Mode::Assisted);
-    h.app.tab = Tab::Chords;
+fn analysis_result_is_picked_up() {
+    let mut h = H::demo();
     h.frame();
     h.sweep(30.0);
-    assert!(h.app.analysis.is_some() && h.app.spec_tex.is_some());
+    assert!(h.app.analysis.is_some());
 }
 
 #[test]
@@ -698,7 +680,7 @@ fn screenshot_mode_captures_and_closes() {
     let d = tmp("shot");
     let out = d.join("nested").join("shot.png");
     let mut h = H::with(App::new(os(stub_bass), Some(out.clone()), None));
-    assert!(h.app.mode == Mode::Assisted);
+    assert!(h.app.show_roll, "screenshots show the piano roll");
     h.until(|a| a.analysis.is_some());
     h.app.frame = 130;
     h.frame();
@@ -718,7 +700,9 @@ fn style_applies_the_palette() {
     let ctx = egui::Context::default();
     style(&ctx);
     assert_eq!(ctx.style().visuals.panel_fill, PANEL);
-    assert_eq!(ctx.style().spacing.interact_size.y, 28.0);
+    assert_eq!(ctx.style().spacing.interact_size.y, 34.0);
+    assert_eq!(ctx.style().spacing.button_padding, vec2(14.0, 8.0));
+    assert_eq!(ctx.style().spacing.menu_margin, egui::Margin::same(8.0));
 }
 
 #[test]
@@ -730,7 +714,7 @@ fn shortcut_entries_are_built_by_the_const_constructor() {
 
 #[test]
 fn loading_a_sidecar_without_a_file_changes_nothing() {
-    let mut h = H::demo(Mode::Minimal);
+    let mut h = H::demo();
     let notes = h.app.notes_text.clone();
     h.app.load_sidecar();
     assert_eq!(h.app.notes_text, notes);
@@ -738,7 +722,7 @@ fn loading_a_sidecar_without_a_file_changes_nothing() {
 
 #[test]
 fn marker_rows_jump_and_loop_to_the_next_marker() {
-    let mut h = H::demo(Mode::Minimal);
+    let mut h = H::demo();
     h.app.markers = vec![Marker { t: 3.0, name: "a".into() }, Marker { t: 6.0, name: "b".into() }];
     h.app.tab = Tab::Markers;
     h.app.p.looping = false;
@@ -752,4 +736,37 @@ fn marker_rows_jump_and_loop_to_the_next_marker() {
     h.app.seek(0.0);
     h.click_with(lp, PointerButton::Primary);
     assert_eq!((h.app.pos, h.app.p.loop_a, h.app.p.loop_b, h.app.p.looping), (3.0, 3.0, 6.0, true));
+}
+
+#[test]
+fn more_menu_opens_with_its_key_runs_items_and_closes() {
+    let mut h = H::demo();
+    h.press(Key::X, Modifiers::NONE);
+    assert!(h.app.show_more);
+    h.frame();
+    for (label, check) in [("Keyboard shortcuts", 0), ("Save markers & notes", 1), ("Load demo tune", 2)] {
+        h.app.show_more = true;
+        h.frame();
+        let p = h.find(label, 0.0).unwrap_or_else(|| panic!("menu item {label}"));
+        h.click_with(p, PointerButton::Primary);
+        assert!(!h.app.show_more, "{label} closes the menu");
+        if check == 0 { assert!(h.app.show_help); h.app.show_help = false; }
+        if check == 2 { assert_eq!(h.app.name, "Demo tune (synthesized)"); }
+    }
+    // Esc closes the menu without stopping playback
+    h.app.show_more = true;
+    h.app.p.playing = true;
+    h.press(Key::Escape, Modifiers::NONE);
+    assert!(!h.app.show_more);
+    // clicking elsewhere closes it too
+    h.app.show_more = true;
+    h.frame();
+    h.click(600.0, 500.0);
+    assert!(!h.app.show_more);
+    // the button toggles it
+    let more = h.find("More", 0.0).unwrap();
+    h.click_with(more, PointerButton::Primary);
+    assert!(h.app.show_more);
+    h.click_with(more, PointerButton::Primary);
+    assert!(!h.app.show_more);
 }

@@ -140,18 +140,15 @@ pub struct Params {
     pub loop_b: f64,
     pub volume: f32,
     pub eq: [f32; 5],
-    pub vocal_cut: bool,
-    pub mono: bool,
     /// play the bass-focused copy (see `bass.rs`) when it is ready
     pub bass_focus: bool,
 }
 impl Default for Params {
     fn default() -> Self {
-        Params { playing: false, speed: 1.0, pitch: 0.0, looping: false, loop_a: 0.0, loop_b: 0.0, volume: 0.8, eq: [0.0; 5], vocal_cut: false, mono: false, bass_focus: false }
+        Params { playing: false, speed: 1.0, pitch: 0.0, looping: false, loop_a: 0.0, loop_b: 0.0, volume: 0.8, eq: [0.0; 5], bass_focus: false }
     }
 }
 
-pub const SCOPE: usize = 4096;
 pub struct Shared {
     pub audio: Option<Arc<Audio>>,
     pub bass: Option<Arc<Audio>>,
@@ -160,8 +157,6 @@ pub struct Shared {
     pub pos: f64,
     pub seek: Option<f64>,
     pub level: f32,
-    pub scope: Vec<f32>,
-    pub scope_i: usize,
     pub tone: (f32, f32),
 }
 
@@ -176,7 +171,7 @@ impl Player {
     pub fn with_stream(start: fn(Arc<Mutex<Shared>>) -> Result<Box<dyn std::any::Any>, String>) -> Self {
         let shared = Arc::new(Mutex::new(Shared {
             audio: None, bass: None, gen: 0, p: Params::default(), pos: 0.0, seek: None, level: 0.0,
-            scope: vec![0.0; SCOPE], scope_i: 0, tone: (0.0, 0.0),
+            tone: (0.0, 0.0),
         }));
         match start(shared.clone()) {
             Ok(s) => Player { shared, _stream: Some(s), status: String::new() },
@@ -339,8 +334,6 @@ impl Engine {
                     }
                 }
             }
-            if p.vocal_cut { let m = 0.5 * (x[0] - x[1]); x = [m, m]; }
-            if p.mono { let m = 0.5 * (x[0] + x[1]); x = [m, m]; }
             for c in 0..2 {
                 let mut v = x[c];
                 if eq_on { for b in 0..5 { v = self.eq[c][b].run(v); } }
@@ -355,9 +348,6 @@ impl Engine {
             }
             peak = peak.max(x[0].abs()).max(x[1].abs()); // pre-limiter, so the meter shows overs
             x = [soft_limit(x[0]), soft_limit(x[1])];
-            let i = s.scope_i % SCOPE;
-            s.scope[i] = 0.5 * (x[0] + x[1]);
-            s.scope_i += 1;
             *o = x;
         }
         s.level = peak.max(s.level * 0.9);
@@ -590,21 +580,6 @@ mod tests {
         empty.shared.lock().unwrap().seek = Some(1.0);
         render(&mut Engine::new(44100.0), &empty, 8);
         assert_eq!(empty.shared.lock().unwrap().pos, 1.0);
-    }
-
-    #[test]
-    fn vocal_cut_removes_the_centre_and_mono_sums_the_sides() {
-        let centre = Audio::new(SR, ramp(4096, 220.0), ramp(4096, 220.0));
-        let p = player();
-        load(&p, centre);
-        p.shared.lock().unwrap().p.vocal_cut = true;
-        assert!(render(&mut Engine::new(44100.0), &p, 512).iter().all(|f| f[0].abs() < 1e-6));
-        let side = Audio::new(SR, ramp(4096, 220.0), vec![0.0; 4096]);
-        let p = player();
-        load(&p, side);
-        p.shared.lock().unwrap().p.mono = true;
-        let out = render(&mut Engine::new(44100.0), &p, 512);
-        assert!(out.iter().all(|f| f[0] == f[1]) && out.iter().any(|f| f[0].abs() > 0.05));
     }
 
     #[test]
