@@ -75,8 +75,8 @@ enum Act {
     SpeedUp, SpeedDown, SpeedReset, PitchUp, PitchDown, CentsUp, CentsDown, PitchReset,
     VolUp, VolDown, VocalCut, Mono, EqFlat,
     Open, Demo, Save, Timestamp, Help,
-    ToggleMode, ToggleFx, ToggleFollow, ToggleWave, ToggleSpec, ToggleRoll, TogglePitch, LiveSpec,
-    TabMarkers, TabNotes, TabFx, TabChords,
+    ToggleMode, ToggleEq, ToggleFollow, ToggleWave, ToggleSpec, ToggleRoll, TogglePitch, LiveSpec,
+    TabMarkers, TabNotes, TabEq, TabChords,
 }
 
 struct Entry { act: Act, mods: Modifiers, key: Key, label: &'static str, group: &'static str }
@@ -128,10 +128,10 @@ static KEYS: &[Entry] = &[
     e(Act::VocalCut, N, Key::C, "Reduce centre (vocals)", "Sound"),
     e(Act::Mono, N, Key::N, "Mono", "Sound"),
     e(Act::EqFlat, SH, Key::E, "Flatten EQ", "Sound"),
-    e(Act::ToggleFx, N, Key::E, "Show / hide FX & EQ panel", "Panels"),
+    e(Act::ToggleEq, N, Key::E, "Show / hide EQ panel", "Panels"),
     e(Act::TabMarkers, N, Key::Num1, "Markers tab", "Panels"),
     e(Act::TabNotes, N, Key::Num2, "Notes tab", "Panels"),
-    e(Act::TabFx, N, Key::Num3, "FX & EQ tab", "Panels"),
+    e(Act::TabEq, N, Key::Num3, "EQ tab", "Panels"),
     e(Act::Timestamp, CM, Key::T, "Insert timestamp in notes", "Panels"),
     e(Act::TabChords, N, Key::Num4, "Chords tab", "Assisted mode"),
     e(Act::ToggleWave, N, Key::W, "Waveform", "Assisted mode"),
@@ -223,12 +223,12 @@ struct Sidecar {
     pitch: f32,
 }
 
-/// Minimal: waveform, markers, loop, speed. Assisted: adds analysis (spectrogram, piano roll, chords), pitch, FX and notes.
+/// Minimal: waveform, markers, loop, speed. Assisted: adds analysis (spectrogram, piano roll, chords), pitch and notes.
 #[derive(PartialEq, Clone, Copy)]
 enum Mode { Minimal, Assisted }
 
 #[derive(PartialEq, Clone, Copy)]
-enum Tab { Markers, Fx, Chords, Notes }
+enum Tab { Markers, Eq, Chords, Notes }
 
 struct App {
     player: Player,
@@ -252,7 +252,7 @@ struct App {
     show_roll: bool,
     show_tuning: bool,
     mode: Mode,
-    show_fx: bool,
+    show_eq: bool,
     show_help: bool,
     keys: Vec<&'static Entry>,
     live_spec: bool,
@@ -283,7 +283,7 @@ impl App {
         let mut a = App {
             player, audio: None, path: None, name: String::new(), analysis: None, spec_tex: None, rx: None, loader: None,
             p: Params::default(), pos: 0.0, level: 0.0, vstart: 0.0, vlen: 10.0, sel: None, anchor: 0.0, follow: true,
-            show_wave: true, show_spec: true, show_roll: true, show_tuning: true, show_fx: false, show_help: false, keys: sorted_keys(), mode: if shot.is_some() { Mode::Assisted } else { Mode::Minimal }, live_spec: false, semis: 0, cents: 0.0,
+            show_wave: true, show_spec: true, show_roll: true, show_tuning: true, show_eq: false, show_help: false, keys: sorted_keys(), mode: if shot.is_some() { Mode::Assisted } else { Mode::Minimal }, live_spec: false, semis: 0, cents: 0.0,
             markers: vec![], notes_text: String::new(), tab: Tab::Markers, dirty: false, last_save: Instant::now(),
             status, planner: rustfft::FftPlanner::new(), shot, frame: 0, shot_sent: false,
         };
@@ -732,7 +732,7 @@ impl App {
             Timestamp => { self.tab = Tab::Notes; self.insert_timestamp(); }
             Help => self.show_help = !self.show_help,
             ToggleMode => self.mode = if asst { Mode::Minimal } else { Mode::Assisted },
-            ToggleFx => self.show_fx = !self.show_fx,
+            ToggleEq => self.show_eq = !self.show_eq,
             ToggleFollow => self.follow = !self.follow,
             ToggleWave if asst => self.show_wave = !self.show_wave,
             ToggleSpec if asst => self.show_spec = !self.show_spec,
@@ -741,7 +741,7 @@ impl App {
             LiveSpec if asst => self.live_spec = !self.live_spec,
             TabMarkers => self.tab = Tab::Markers,
             TabNotes => self.tab = Tab::Notes,
-            TabFx => { self.show_fx = true; self.tab = Tab::Fx; }
+            TabEq => { self.show_eq = true; self.tab = Tab::Eq; }
             TabChords if asst => self.tab = Tab::Chords,
             _ => {}
         }
@@ -781,7 +781,7 @@ impl App {
         }
     }
 
-    fn fx_tab(&mut self, ui: &mut egui::Ui) {
+    fn eq_tab(&mut self, ui: &mut egui::Ui) {
         caption(ui, "Equaliser");
         ui.horizontal(|ui| {
             for (i, f) in ["80", "250", "1k", "4k", "10k"].iter().enumerate() {
@@ -793,11 +793,8 @@ impl App {
         });
         if ui.button("Flat").on_hover_text(tip(ui.ctx(), "Flatten EQ", Act::EqFlat)).clicked() { self.p.eq = [0.0; 5]; }
         ui.separator();
-        caption(ui, "Effects");
+        caption(ui, "Output");
         ui.add(egui::Slider::new(&mut self.p.volume, 0.0..=1.5).text(format!("Volume ({}/{})", keytext(ui.ctx(), Act::VolDown), keytext(ui.ctx(), Act::VolUp))));
-        ui.add(egui::Slider::new(&mut self.p.reverb, 0.0..=1.0).text("Reverb"));
-        ui.add(egui::Slider::new(&mut self.p.echo, 0.0..=1.0).text("Echo"));
-        ui.add(egui::Slider::new(&mut self.p.echo_time, 0.05..=1.0).text("Echo time (s)"));
         ui.checkbox(&mut self.p.vocal_cut, format!("Reduce centre (vocals)   {}", keytext(ui.ctx(), Act::VocalCut)));
         ui.checkbox(&mut self.p.mono, format!("Mono   {}", keytext(ui.ctx(), Act::Mono)));
     }
@@ -891,7 +888,7 @@ impl eframe::App for App {
                     ui.separator();
                     let lbl = |t: &str, a: Act| format!("{t}   {}", keytext(ctx, a));
                     ui.checkbox(&mut self.follow, lbl("Follow playhead", Act::ToggleFollow));
-                    ui.checkbox(&mut self.show_fx, lbl("FX & EQ panel", Act::ToggleFx));
+                    ui.checkbox(&mut self.show_eq, lbl("EQ panel", Act::ToggleEq));
                     if assisted {
                         ui.checkbox(&mut self.show_tuning, lbl("Pitch & level", Act::TogglePitch));
                         ui.checkbox(&mut self.show_wave, lbl("Waveform", Act::ToggleWave));
@@ -957,18 +954,18 @@ impl eframe::App for App {
         });
 
         egui::SidePanel::right("side").default_width(300.0).frame(egui::Frame::none().fill(PANEL).inner_margin(12.0)).show(ctx, |ui| {
-            if (!assisted && self.tab == Tab::Chords) || (!self.show_fx && self.tab == Tab::Fx) { self.tab = Tab::Markers; }
+            if (!assisted && self.tab == Tab::Chords) || (!self.show_eq && self.tab == Tab::Eq) { self.tab = Tab::Markers; }
             ui.horizontal(|ui| {
-                for (t, n) in [(Tab::Markers, "Markers"), (Tab::Fx, "FX & EQ"), (Tab::Chords, "Chords"), (Tab::Notes, "Notes")] {
-                    if (!assisted && t == Tab::Chords) || (!self.show_fx && t == Tab::Fx) { continue; }
-                    let a = match t { Tab::Markers => Act::TabMarkers, Tab::Fx => Act::TabFx, Tab::Chords => Act::TabChords, Tab::Notes => Act::TabNotes };
+                for (t, n) in [(Tab::Markers, "Markers"), (Tab::Eq, "EQ"), (Tab::Chords, "Chords"), (Tab::Notes, "Notes")] {
+                    if (!assisted && t == Tab::Chords) || (!self.show_eq && t == Tab::Eq) { continue; }
+                    let a = match t { Tab::Markers => Act::TabMarkers, Tab::Eq => Act::TabEq, Tab::Chords => Act::TabChords, Tab::Notes => Act::TabNotes };
                     if ui.selectable_label(self.tab == t, n).on_hover_text(tip(ctx, n, a)).clicked() { self.tab = t; }
                 }
             });
             ui.separator();
             match self.tab {
                 Tab::Markers => self.markers_tab(ui),
-                Tab::Fx => self.fx_tab(ui),
+                Tab::Eq => self.eq_tab(ui),
                 Tab::Chords => self.chords_tab(ui),
                 Tab::Notes => self.notes_tab(ui),
             }

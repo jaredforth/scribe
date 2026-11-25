@@ -1,5 +1,5 @@
 //! Decoding, synthetic demo, and the real-time engine:
-//! WSOLA time-stretch + resampling (speed and pitch independent), EQ, reverb, echo.
+//! WSOLA time-stretch + resampling (speed and pitch independent), EQ.
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::collections::VecDeque;
 use std::f32::consts::PI;
@@ -144,15 +144,12 @@ pub struct Params {
     pub loop_b: f64,
     pub volume: f32,
     pub eq: [f32; 5],
-    pub reverb: f32,
-    pub echo: f32,
-    pub echo_time: f32,
     pub vocal_cut: bool,
     pub mono: bool,
 }
 impl Default for Params {
     fn default() -> Self {
-        Params { playing: false, speed: 1.0, pitch: 0.0, looping: false, loop_a: 0.0, loop_b: 0.0, volume: 0.8, eq: [0.0; 5], reverb: 0.0, echo: 0.0, echo_time: 0.35, vocal_cut: false, mono: false }
+        Params { playing: false, speed: 1.0, pitch: 0.0, looping: false, loop_a: 0.0, loop_b: 0.0, volume: 0.8, eq: [0.0; 5], vocal_cut: false, mono: false }
     }
 }
 
@@ -259,43 +256,6 @@ impl Biquad {
     }
 }
 
-struct Delay { buf: Vec<f32>, i: usize }
-impl Delay {
-    fn new(n: usize) -> Self { Delay { buf: vec![0.0; n.max(1)], i: 0 } }
-}
-struct Comb { d: Delay, lp: f32 }
-impl Comb {
-    fn run(&mut self, x: f32) -> f32 {
-        let y = self.d.buf[self.d.i];
-        self.lp = y * 0.8 + self.lp * 0.2;
-        self.d.buf[self.d.i] = x + self.lp * 0.82;
-        self.d.i = (self.d.i + 1) % self.d.buf.len();
-        y
-    }
-}
-fn allpass(d: &mut Delay, x: f32) -> f32 {
-    let b = d.buf[d.i];
-    let y = -x + b;
-    d.buf[d.i] = x + b * 0.5;
-    d.i = (d.i + 1) % d.buf.len();
-    y
-}
-struct Reverb { combs: Vec<Comb>, aps: Vec<Delay> }
-impl Reverb {
-    fn new(sr: f32, off: usize) -> Self {
-        let k = sr / 44100.0;
-        Reverb {
-            combs: [1116, 1188, 1277, 1356].iter().map(|&n| Comb { d: Delay::new((n as f32 * k) as usize + off), lp: 0.0 }).collect(),
-            aps: [556, 441].iter().map(|&n| Delay::new((n as f32 * k) as usize + off)).collect(),
-        }
-    }
-    fn run(&mut self, x: f32) -> f32 {
-        let mut y: f32 = self.combs.iter_mut().map(|c| c.run(x * 0.25)).sum();
-        for a in &mut self.aps { y = allpass(a, y); }
-        y
-    }
-}
-
 struct Engine {
     sr_out: f32,
     gen: u64,
@@ -307,8 +267,6 @@ struct Engine {
     win: Vec<f32>,
     eqg: [f32; 5],
     eq: [[Biquad; 5]; 2],
-    rev: [Reverb; 2],
-    echo: [Delay; 2],
     tone_ph: f32,
     wrapped: bool,
 }
@@ -323,8 +281,6 @@ impl Engine {
             sr_out: sr, gen: 0, a: 0.0, last: None, ola: vec![[0.0; 2]; HOP], q: VecDeque::new(), frac: 0.0,
             win: (0..N).map(|i| 0.5 - 0.5 * (2.0 * PI * i as f32 / N as f32).cos()).collect(),
             eqg: [0.0; 5], eq: [[Biquad::default(); 5]; 2],
-            rev: [Reverb::new(sr, 0), Reverb::new(sr, 23)],
-            echo: [Delay::new((sr * 2.0) as usize), Delay::new((sr * 2.0) as usize)],
             tone_ph: 0.0, wrapped: false,
         }
     }
@@ -401,7 +357,6 @@ impl Engine {
         let pitch_ratio = 2f64.powf(p.pitch as f64 / 12.0);
         let rate = (p.speed as f64 / pitch_ratio).clamp(0.1, 4.0);
         let eq_on = p.eq.iter().any(|g| g.abs() > 0.05);
-        let edl = ((p.echo_time * self.sr_out) as usize).clamp(1, self.echo[0].buf.len() - 1);
         let mut peak = 0f32;
         for o in out.iter_mut() {
             let mut x = [0.0f32; 2];
@@ -427,15 +382,6 @@ impl Engine {
             for c in 0..2 {
                 let mut v = x[c];
                 if eq_on { for b in 0..5 { v = self.eq[c][b].run(v); } }
-                if p.echo > 0.001 {
-                    let d = &mut self.echo[c];
-                    let ri = (d.i + d.buf.len() - edl) % d.buf.len();
-                    let e = d.buf[ri];
-                    d.buf[d.i] = v + e * 0.4;
-                    d.i = (d.i + 1) % d.buf.len();
-                    v += e * p.echo;
-                }
-                if p.reverb > 0.001 { v += self.rev[c].run(v) * p.reverb * 0.8; }
                 x[c] = v * p.volume;
             }
             if s.tone.1 > 0.0 {
