@@ -600,6 +600,7 @@ impl eframe::App for App {
         self.clamp_view();
 
         // ---- UI ----
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(if self.name.is_empty() { "Tune Scribe – drop an audio file to start".into() } else { format!("{} – Tune Scribe", self.name) }));
         let bar = egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(12.0, 8.0));
         egui::TopBottomPanel::top("transport").frame(bar).show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -631,7 +632,6 @@ impl eframe::App for App {
                     if ui.button("Fit").clicked() { self.vstart = 0.0; self.vlen = self.dur(); }
                     if ui.button("−").on_hover_text("Zoom out").clicked() { self.zoom(1.6, self.vstart + self.vlen / 2.0); }
                     if ui.button("+").on_hover_text("Zoom in").clicked() { self.zoom(0.6, self.vstart + self.vlen / 2.0); }
-                    ui.label(egui::RichText::new(if self.name.is_empty() { "Drop an audio file here" } else { &self.name }).weak());
                 });
             });
             ui.add_space(4.0);
