@@ -10,14 +10,14 @@ use std::sync::{mpsc, Arc};
 use std::time::Instant;
 
 const GUTTER: f32 = 52.0;
-// Design tokens: near-black surfaces, off-white type, one hot accent.
+// Design tokens: near-black surfaces, off-white type, one quiet accent.
 const BG: Color32 = Color32::from_rgb(10, 10, 11);
 const PANEL: Color32 = Color32::from_rgb(18, 18, 20);
 const RAISED: Color32 = Color32::from_rgb(28, 28, 31);
 const BORDER: Color32 = Color32::from_rgb(44, 44, 48);
 const TEXT: Color32 = Color32::from_rgb(240, 240, 236);
 const MUTED: Color32 = Color32::from_rgb(138, 138, 146);
-const ACCENT: Color32 = Color32::from_rgb(255, 91, 46);
+const ACCENT: Color32 = Color32::from_rgb(132, 150, 178);
 const MARKER: Color32 = Color32::from_rgb(255, 205, 80);
 
 fn style(ctx: &egui::Context) {
@@ -189,7 +189,7 @@ fn icon() -> egui::IconData {
                 let r = 0.055;
                 let py = fy.clamp(0.5 - (h - r), 0.5 + (h - r));
                 let cov = (0.5 - ((fx - bx).hypot(fy - py) - r) * N as f32).clamp(0.0, 1.0);
-                for (k, t) in [255.0f32, 91.0, 46.0].iter().enumerate() { c[k] += (t - c[k]) * cov; }
+                for (k, t) in [132.0f32, 150.0, 178.0].iter().enumerate() { c[k] += (t - c[k]) * cov; }
             }
             rgba[(y * N + x) * 4..][..4].copy_from_slice(&[c[0] as u8, c[1] as u8, c[2] as u8, (a * 255.0) as u8]);
         }
