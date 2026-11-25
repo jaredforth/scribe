@@ -15,6 +15,13 @@ pub struct Audio {
 }
 pub const PEAK_BLOCK: usize = 256;
 
+/// Linear below 0.8, then smoothly saturates towards ±1 instead of hard clipping.
+fn soft_limit(v: f32) -> f32 {
+    const K: f32 = 0.8;
+    let a = v.abs();
+    if a <= K { v } else { v.signum() * (K + (1.0 - K) * ((a - K) / (1.0 - K)).tanh()) }
+}
+
 impl Audio {
     pub fn new(sr: u32, l: Vec<f32>, r: Vec<f32>) -> Self {
         let mono: Vec<f32> = l.iter().zip(&r).map(|(a, b)| 0.5 * (a + b)).collect();
@@ -438,8 +445,8 @@ impl Engine {
                 x[0] += t; x[1] += t;
                 s.tone.1 -= 1.0 / self.sr_out;
             }
-            x = [x[0].clamp(-1.0, 1.0), x[1].clamp(-1.0, 1.0)];
-            peak = peak.max(x[0].abs()).max(x[1].abs());
+            peak = peak.max(x[0].abs()).max(x[1].abs()); // pre-limiter, so the meter shows overs
+            x = [soft_limit(x[0]), soft_limit(x[1])];
             let i = s.scope_i % SCOPE;
             s.scope[i] = 0.5 * (x[0] + x[1]);
             s.scope_i += 1;

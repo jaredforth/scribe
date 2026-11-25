@@ -675,7 +675,7 @@ impl eframe::App for App {
                 ui.separator();
                 let (r, _) = ui.allocate_exact_size(vec2(60.0, 8.0), Sense::hover());
                 ui.painter().rect_filled(r, 4.0, Color32::from_gray(40));
-                ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width() * self.level.min(1.0), r.height())), 4.0, if self.level > 0.95 { Color32::RED } else { Color32::from_rgb(80, 200, 120) });
+                ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width() * self.level.min(1.0), r.height())), 4.0, if self.level > 1.0 { Color32::RED } else { Color32::from_rgb(80, 200, 120) });
             });
         });
 
