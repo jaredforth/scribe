@@ -88,6 +88,7 @@ struct App {
     show_wave: bool,
     show_spec: bool,
     show_roll: bool,
+    show_tuning: bool,
     live_spec: bool,
     semis: i32,
     cents: f32,
@@ -116,7 +117,7 @@ impl App {
         let mut a = App {
             player, audio: None, path: None, name: String::new(), analysis: None, spec_tex: None, rx: None, loader: None,
             p: Params::default(), pos: 0.0, level: 0.0, vstart: 0.0, vlen: 10.0, sel: None, anchor: 0.0, follow: true,
-            show_wave: true, show_spec: shot.is_some(), show_roll: shot.is_some(), live_spec: false, semis: 0, cents: 0.0,
+            show_wave: true, show_spec: shot.is_some(), show_roll: shot.is_some(), show_tuning: shot.is_some(), live_spec: false, semis: 0, cents: 0.0,
             markers: vec![], notes_text: String::new(), tab: Tab::Markers, dirty: false, last_save: Instant::now(),
             status, planner: rustfft::FftPlanner::new(), shot, frame: 0, shot_sent: false,
         };
@@ -636,6 +637,7 @@ impl eframe::App for App {
                     if ui.button("Load demo tune").clicked() { ui.close_menu(); self.load_demo(); }
                     if ui.button("Save markers & notes").clicked() { ui.close_menu(); self.save_sidecar(); }
                     ui.separator();
+                    ui.checkbox(&mut self.show_tuning, "Speed, pitch & level");
                     ui.checkbox(&mut self.show_wave, "Waveform");
                     ui.checkbox(&mut self.show_spec, "Spectrum");
                     ui.checkbox(&mut self.show_roll, "Piano roll");
@@ -669,7 +671,7 @@ impl eframe::App for App {
                     if ui.button("+").on_hover_text("Zoom in").clicked() { self.zoom(0.6, self.vstart + self.vlen / 2.0); }
                 });
             });
-            ui.add_space(4.0);
+            if self.show_tuning { ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let mut sp = self.p.speed * 100.0;
                 ui.label("Speed");
@@ -685,7 +687,7 @@ impl eframe::App for App {
                 let (r, _) = ui.allocate_exact_size(vec2(60.0, 8.0), Sense::hover());
                 ui.painter().rect_filled(r, 4.0, Color32::from_gray(40));
                 ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width() * self.level.min(1.0), r.height())), 4.0, if self.level > 1.0 { Color32::RED } else { Color32::from_rgb(80, 200, 120) });
-            });
+            }); }
         });
 
         egui::TopBottomPanel::bottom("status").frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(12.0, 5.0))).show(ctx, |ui| {
