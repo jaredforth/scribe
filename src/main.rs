@@ -606,7 +606,7 @@ impl eframe::App for App {
                 if ui.button("Open").clicked() {
                     if let Some(f) = rfd::FileDialog::new().add_filter("Audio", &["mp3", "wav", "flac", "ogg", "m4a", "aac", "aif", "aiff", "mp4"]).pick_file() { self.save_sidecar(); self.open(f); }
                 }
-                ui.menu_button("⋯", |ui| {
+                ui.menu_button("More", |ui| {
                     if ui.button("Load demo tune").clicked() { ui.close_menu(); self.load_demo(); }
                     if ui.button("Save markers & notes").clicked() { ui.close_menu(); self.save_sidecar(); }
                     ui.separator();
