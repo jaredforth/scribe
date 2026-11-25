@@ -3,15 +3,186 @@ mod audio;
 
 use analysis::{note_name, Analysis, MIDI_HI, MIDI_LO, SPEC_FMAX, SPEC_FMIN};
 use audio::{Audio, Params, Player, PEAK_BLOCK, SCOPE};
-use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, Sense, Stroke};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Key, Modifiers, Rect, Sense, Stroke};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc};
 use std::time::Instant;
 
 const GUTTER: f32 = 52.0;
-const ACCENT: Color32 = Color32::from_rgb(90, 170, 255);
-const PANEL: Color32 = Color32::from_rgb(24, 26, 31);
+// Design tokens: near-black surfaces, off-white type, one quiet accent.
+const BG: Color32 = Color32::from_rgb(13, 14, 15); // #0d0e0f
+const PANEL: Color32 = Color32::from_rgb(19, 20, 22);
+const RAISED: Color32 = Color32::from_rgb(24, 25, 27); // #18191b
+const BORDER: Color32 = Color32::from_rgb(44, 44, 48);
+const TEXT: Color32 = Color32::from_rgb(241, 231, 209); // warm cream #f1e7d1
+const MUTED: Color32 = Color32::from_rgb(138, 138, 146);
+const ACCENT: Color32 = Color32::from_rgb(132, 150, 178);
+const MARKER: Color32 = Color32::from_rgb(255, 205, 80);
+
+fn style(ctx: &egui::Context) {
+    let mut v = egui::Visuals::dark();
+    v.panel_fill = PANEL;
+    v.window_fill = PANEL;
+    v.extreme_bg_color = BG;
+    v.faint_bg_color = RAISED;
+    v.window_stroke = Stroke::new(1.0, BORDER);
+    v.selection.bg_fill = ACCENT.gamma_multiply(0.35);
+    v.selection.stroke = Stroke::new(1.0, ACCENT);
+    v.hyperlink_color = ACCENT;
+    let hover = Color32::from_rgb(42, 42, 47);
+    for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        w.rounding = egui::Rounding::same(8.0);
+    }
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
+    v.widgets.inactive.bg_fill = RAISED;
+    v.widgets.inactive.weak_bg_fill = RAISED;
+    v.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
+    v.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
+    v.widgets.hovered.bg_fill = hover;
+    v.widgets.hovered.weak_bg_fill = hover;
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0, MUTED);
+    v.widgets.hovered.fg_stroke = Stroke::new(1.5, TEXT);
+    v.widgets.active.bg_fill = ACCENT.gamma_multiply(0.3);
+    v.widgets.active.weak_bg_fill = ACCENT.gamma_multiply(0.3);
+    v.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
+    v.widgets.open.weak_bg_fill = hover;
+    ctx.set_visuals(v);
+    ctx.style_mut(|s| {
+        use egui::TextStyle::*;
+        s.spacing.item_spacing = vec2(8.0, 6.0);
+        s.spacing.button_padding = vec2(12.0, 6.0);
+        s.spacing.interact_size.y = 28.0;
+        s.spacing.slider_width = 130.0;
+        for (t, sz) in [(Body, 13.0), (Button, 13.0), (Small, 10.5), (Heading, 13.0), (Monospace, 13.0)] {
+            if let Some(f) = s.text_styles.get_mut(&t) { f.size = sz; }
+        }
+    });
+}
+
+/// Small uppercase muted label.
+fn caption(ui: &mut egui::Ui, t: &str) {
+    ui.label(egui::RichText::new(t.to_uppercase()).size(10.0).color(MUTED));
+}
+
+// ---------- keyboard shortcuts: one table drives key handling, help, tooltips ----------
+#[derive(PartialEq, Clone, Copy)]
+enum Act {
+    PlayPause, Stop, PrevMarker, NextMarker, SeekBack, SeekFwd, SeekBackBig, SeekFwdBig, Start, End,
+    Loop, SetLoopA, SetLoopB, LoopSel, LoopWhole, LoopSection, AddMarker, DelMarker,
+    ZoomIn, ZoomOut, Fit, PanLeft, PanRight,
+    SpeedUp, SpeedDown, SpeedReset, PitchUp, PitchDown, CentsUp, CentsDown, PitchReset,
+    VolUp, VolDown, VocalCut, Mono, EqFlat,
+    Open, Demo, Save, Timestamp, Help,
+    ToggleMode, ToggleFx, ToggleFollow, ToggleWave, ToggleSpec, ToggleRoll, TogglePitch, LiveSpec,
+    TabMarkers, TabNotes, TabFx, TabChords,
+}
+
+struct Entry { act: Act, mods: Modifiers, key: Key, label: &'static str, group: &'static str }
+
+const fn e(act: Act, mods: Modifiers, key: Key, label: &'static str, group: &'static str) -> Entry { Entry { act, mods, key, label, group } }
+
+const N: Modifiers = Modifiers::NONE;
+const SH: Modifiers = Modifiers::SHIFT;
+const AL: Modifiers = Modifiers::ALT;
+const CM: Modifiers = Modifiers::COMMAND;
+
+static KEYS: &[Entry] = &[
+    e(Act::PlayPause, N, Key::Space, "Play / pause", "Transport"),
+    e(Act::Stop, N, Key::Escape, "Stop (back to selection start)", "Transport"),
+    e(Act::PrevMarker, N, Key::OpenBracket, "Previous marker", "Transport"),
+    e(Act::NextMarker, N, Key::CloseBracket, "Next marker", "Transport"),
+    e(Act::SeekBack, N, Key::ArrowLeft, "Seek back 2 s", "Transport"),
+    e(Act::SeekFwd, N, Key::ArrowRight, "Seek forward 2 s", "Transport"),
+    e(Act::SeekBackBig, SH, Key::ArrowLeft, "Seek back 10 s", "Transport"),
+    e(Act::SeekFwdBig, SH, Key::ArrowRight, "Seek forward 10 s", "Transport"),
+    e(Act::Start, N, Key::Home, "Go to start", "Transport"),
+    e(Act::End, N, Key::End, "Go to end", "Transport"),
+    e(Act::Loop, N, Key::L, "Loop on / off", "Loop & markers"),
+    e(Act::SetLoopA, N, Key::I, "Set loop start at playhead", "Loop & markers"),
+    e(Act::SetLoopB, N, Key::O, "Set loop end at playhead", "Loop & markers"),
+    e(Act::LoopSel, SH, Key::L, "Loop the selection", "Loop & markers"),
+    e(Act::LoopWhole, AL, Key::L, "Loop the whole file", "Loop & markers"),
+    e(Act::LoopSection, SH, Key::M, "Loop the section between markers (again to end the loop)", "Loop & markers"),
+    e(Act::AddMarker, N, Key::M, "Add marker at playhead", "Loop & markers"),
+    e(Act::DelMarker, N, Key::Backspace, "Delete nearest marker", "Loop & markers"),
+    e(Act::ZoomIn, N, Key::Equals, "Zoom in", "View"),
+    e(Act::ZoomOut, N, Key::Minus, "Zoom out", "View"),
+    e(Act::Fit, N, Key::Num0, "Fit whole file", "View"),
+    e(Act::PanLeft, N, Key::Comma, "Pan left", "View"),
+    e(Act::PanRight, N, Key::Period, "Pan right", "View"),
+    e(Act::ToggleFollow, N, Key::F, "Follow playhead", "View"),
+    e(Act::ToggleMode, N, Key::A, "Switch Minimal / Assisted", "View"),
+    e(Act::Help, N, Key::Questionmark, "Show keyboard shortcuts", "View"),
+    e(Act::SpeedUp, N, Key::ArrowUp, "Speed +5%", "Speed & pitch"),
+    e(Act::SpeedDown, N, Key::ArrowDown, "Speed −5%", "Speed & pitch"),
+    e(Act::SpeedReset, N, Key::R, "Reset speed", "Speed & pitch"),
+    e(Act::PitchUp, SH, Key::ArrowUp, "Pitch +1 semitone", "Speed & pitch"),
+    e(Act::PitchDown, SH, Key::ArrowDown, "Pitch −1 semitone", "Speed & pitch"),
+    e(Act::CentsUp, AL, Key::ArrowUp, "Pitch +5 cents", "Speed & pitch"),
+    e(Act::CentsDown, AL, Key::ArrowDown, "Pitch −5 cents", "Speed & pitch"),
+    e(Act::PitchReset, SH, Key::R, "Reset pitch", "Speed & pitch"),
+    e(Act::VolUp, CM, Key::ArrowUp, "Volume up", "Sound"),
+    e(Act::VolDown, CM, Key::ArrowDown, "Volume down", "Sound"),
+    e(Act::VocalCut, N, Key::C, "Reduce centre (vocals)", "Sound"),
+    e(Act::Mono, N, Key::N, "Mono", "Sound"),
+    e(Act::EqFlat, SH, Key::E, "Flatten EQ", "Sound"),
+    e(Act::ToggleFx, N, Key::E, "Show / hide FX & EQ panel", "Panels"),
+    e(Act::TabMarkers, N, Key::Num1, "Markers tab", "Panels"),
+    e(Act::TabNotes, N, Key::Num2, "Notes tab", "Panels"),
+    e(Act::TabFx, N, Key::Num3, "FX & EQ tab", "Panels"),
+    e(Act::Timestamp, CM, Key::T, "Insert timestamp in notes", "Panels"),
+    e(Act::TabChords, N, Key::Num4, "Chords tab", "Assisted mode"),
+    e(Act::ToggleWave, N, Key::W, "Waveform", "Assisted mode"),
+    e(Act::ToggleSpec, N, Key::G, "Spectrogram", "Assisted mode"),
+    e(Act::ToggleRoll, N, Key::P, "Piano roll", "Assisted mode"),
+    e(Act::LiveSpec, N, Key::V, "Spectrogram / live spectrum", "Assisted mode"),
+    e(Act::TogglePitch, N, Key::T, "Pitch & level row", "Assisted mode"),
+    e(Act::Open, CM, Key::O, "Open audio", "File"),
+    e(Act::Demo, CM, Key::D, "Load demo tune", "File"),
+    e(Act::Save, CM, Key::S, "Save markers & notes", "File"),
+];
+
+/// The section to loop: between the two markers around `pos` (clamped to the first/last pair).
+/// With fewer than two markers the file start/end stand in for the missing one.
+fn marker_section(markers: &[Marker], pos: f64, dur: f64) -> (f64, f64) {
+    let i = markers.iter().rposition(|m| m.t <= pos + 0.05);
+    if markers.len() >= 2 {
+        let i = i.unwrap_or(0).min(markers.len() - 2);
+        (markers[i].t, markers[i + 1].t)
+    } else {
+        (i.map(|i| markers[i].t).unwrap_or(0.0), markers.get(i.map_or(0, |i| i + 1)).map(|m| m.t).unwrap_or(dur))
+    }
+}
+
+/// Display text for an action's shortcut, e.g. "⌘O".
+fn keytext(ctx: &egui::Context, a: Act) -> String {
+    KEYS.iter().find(|k| k.act == a).map(|k| shown(ctx, k)).unwrap_or_default()
+}
+fn shown(_ctx: &egui::Context, k: &Entry) -> String {
+    let mac = cfg!(target_os = "macos");
+    let mut t = String::new();
+    if k.mods.command { t += if mac { "⌘" } else { "Ctrl+" }; }
+    if k.mods.alt { t += if mac { "⌥" } else { "Alt+" }; }
+    if k.mods.shift { t += if mac { "⇧" } else { "Shift+" }; }
+    t += match k.key {
+        Key::ArrowLeft => "←", Key::ArrowRight => "→", Key::ArrowUp => "↑", Key::ArrowDown => "↓",
+        Key::Escape => "Esc", Key::Backspace => "⌫", Key::OpenBracket => "[", Key::CloseBracket => "]",
+        Key::Equals => "=", Key::Minus => "-", Key::Comma => ",", Key::Period => ".", Key::Questionmark => "?",
+        Key::Num0 => "0", Key::Num1 => "1", Key::Num2 => "2", Key::Num3 => "3", Key::Num4 => "4",
+        other => other.name(),
+    };
+    t
+}
+fn tip(ctx: &egui::Context, text: &str, a: Act) -> String { format!("{text}  ({})", keytext(ctx, a)) }
+
+/// Most specific shortcuts first: egui matches Shift/Alt logically, so Shift+L must be tried before L.
+fn sorted_keys() -> Vec<&'static Entry> {
+    let mut v: Vec<_> = KEYS.iter().collect();
+    v.sort_by_key(|k| std::cmp::Reverse(k.mods.alt as u8 + k.mods.shift as u8 + k.mods.command as u8));
+    v
+}
 
 /// App icon: dark rounded tile with three abstract sound bars.
 fn icon() -> egui::IconData {
@@ -30,25 +201,12 @@ fn icon() -> egui::IconData {
                 let r = 0.055;
                 let py = fy.clamp(0.5 - (h - r), 0.5 + (h - r));
                 let cov = (0.5 - ((fx - bx).hypot(fy - py) - r) * N as f32).clamp(0.0, 1.0);
-                for (k, t) in [90.0f32, 170.0, 255.0].iter().enumerate() { c[k] += (t - c[k]) * cov; }
+                for (k, t) in [132.0f32, 150.0, 178.0].iter().enumerate() { c[k] += (t - c[k]) * cov; }
             }
             rgba[(y * N + x) * 4..][..4].copy_from_slice(&[c[0] as u8, c[1] as u8, c[2] as u8, (a * 255.0) as u8]);
         }
     }
     egui::IconData { rgba, width: N as u32, height: N as u32 }
-}
-
-fn style(ctx: &egui::Context) {
-    let mut v = egui::Visuals::dark();
-    v.panel_fill = PANEL;
-    v.selection.bg_fill = ACCENT.linear_multiply(0.45);
-    for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
-        w.rounding = egui::Rounding::same(6.0);
-    }
-    v.widgets.inactive.weak_bg_fill = Color32::from_gray(40);
-    v.widgets.inactive.bg_stroke = Stroke::NONE;
-    ctx.set_visuals(v);
-    ctx.style_mut(|s| { s.spacing.item_spacing = vec2(8.0, 6.0); s.spacing.button_padding = vec2(10.0, 5.0); });
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -95,6 +253,8 @@ struct App {
     show_tuning: bool,
     mode: Mode,
     show_fx: bool,
+    show_help: bool,
+    keys: Vec<&'static Entry>,
     live_spec: bool,
     semis: i32,
     cents: f32,
@@ -123,7 +283,7 @@ impl App {
         let mut a = App {
             player, audio: None, path: None, name: String::new(), analysis: None, spec_tex: None, rx: None, loader: None,
             p: Params::default(), pos: 0.0, level: 0.0, vstart: 0.0, vlen: 10.0, sel: None, anchor: 0.0, follow: true,
-            show_wave: true, show_spec: true, show_roll: true, show_tuning: true, show_fx: false, mode: if shot.is_some() { Mode::Assisted } else { Mode::Minimal }, live_spec: false, semis: 0, cents: 0.0,
+            show_wave: true, show_spec: true, show_roll: true, show_tuning: true, show_fx: false, show_help: false, keys: sorted_keys(), mode: if shot.is_some() { Mode::Assisted } else { Mode::Minimal }, live_spec: false, semis: 0, cents: 0.0,
             markers: vec![], notes_text: String::new(), tab: Tab::Markers, dirty: false, last_save: Instant::now(),
             status, planner: rustfft::FftPlanner::new(), shot, frame: 0, shot_sent: false,
         };
@@ -290,44 +450,44 @@ impl App {
         let p = ui.painter_at(clip);
         if self.p.looping {
             let (xa, xb) = (self.x_of(self.p.loop_a, r), self.x_of(self.p.loop_b, r));
-            let c = if self.p.looping { Color32::from_rgba_unmultiplied(80, 200, 120, 40) } else { Color32::from_rgba_unmultiplied(160, 160, 160, 18) };
+            let c = if self.p.looping { ACCENT.gamma_multiply(0.16) } else { Color32::from_rgba_unmultiplied(160, 160, 160, 18) };
             p.rect_filled(Rect::from_x_y_ranges(xa..=xb, r.y_range()), 0.0, c);
-            let lc = if self.p.looping { Color32::from_rgb(80, 200, 120) } else { Color32::GRAY };
+            let lc = if self.p.looping { ACCENT } else { MUTED };
             p.line_segment([pos2(xa, r.top()), pos2(xa, r.bottom())], Stroke::new(1.0, lc));
             p.line_segment([pos2(xb, r.top()), pos2(xb, r.bottom())], Stroke::new(1.0, lc));
         }
         if let Some((a, b)) = self.sel {
-            p.rect_filled(Rect::from_x_y_ranges(self.x_of(a, r)..=self.x_of(b, r), r.y_range()), 0.0, Color32::from_rgba_unmultiplied(90, 170, 255, 50));
+            p.rect_filled(Rect::from_x_y_ranges(self.x_of(a, r)..=self.x_of(b, r), r.y_range()), 0.0, Color32::from_white_alpha(26));
         }
         for m in &self.markers {
             let x = self.x_of(m.t, r);
             if x < r.left() - 1.0 || x > r.right() + 1.0 { continue; }
-            p.line_segment([pos2(x, r.top()), pos2(x, r.bottom())], Stroke::new(1.0, Color32::from_rgb(255, 190, 60)));
+            p.line_segment([pos2(x, r.top()), pos2(x, r.bottom())], Stroke::new(1.0, MARKER));
         }
         let x = self.x_of(self.pos, r);
         if x >= r.left() && x <= r.right() {
-            p.line_segment([pos2(x, r.top()), pos2(x, r.bottom())], Stroke::new(1.5, Color32::from_rgb(255, 80, 80)));
+            p.line_segment([pos2(x, r.top()), pos2(x, r.bottom())], Stroke::new(1.5, TEXT));
         }
     }
 
     fn ruler(&self, ui: &mut egui::Ui, r: Rect) {
         let p = ui.painter_at(r);
-        p.rect_filled(r, 0.0, Color32::from_gray(30));
+        p.rect_filled(r, 0.0, PANEL);
         let steps = [0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0];
         let step = steps.iter().copied().find(|s| (*s / self.vlen) as f32 * r.width() > 70.0).unwrap_or(600.0);
         let mut t = (self.vstart / step).ceil() * step;
         while t < self.vstart + self.vlen {
             let x = self.x_of(t, r);
-            p.line_segment([pos2(x, r.bottom() - 6.0), pos2(x, r.bottom())], Stroke::new(1.0, Color32::GRAY));
-            p.text(pos2(x + 3.0, r.top() + 1.0), Align2::LEFT_TOP, fmt_time(t), FontId::proportional(10.0), Color32::LIGHT_GRAY);
+            p.line_segment([pos2(x, r.bottom() - 6.0), pos2(x, r.bottom())], Stroke::new(1.0, MUTED));
+            p.text(pos2(x + 3.0, r.top() + 1.0), Align2::LEFT_TOP, fmt_time(t), FontId::proportional(10.0), MUTED);
             t += step;
         }
         for m in &self.markers {
             let x = self.x_of(m.t, r);
             if x < r.left() || x > r.right() { continue; }
             let tri = vec![pos2(x - 4.0, r.bottom() - 8.0), pos2(x + 4.0, r.bottom() - 8.0), pos2(x, r.bottom())];
-            p.add(egui::Shape::convex_polygon(tri, Color32::from_rgb(255, 190, 60), Stroke::NONE));
-            p.text(pos2(x + 5.0, r.bottom() - 10.0), Align2::LEFT_BOTTOM, &m.name, FontId::proportional(10.0), Color32::from_rgb(255, 210, 120));
+            p.add(egui::Shape::convex_polygon(tri, MARKER, Stroke::NONE));
+            p.text(pos2(x + 5.0, r.bottom() - 10.0), Align2::LEFT_BOTTOM, &m.name, FontId::proportional(10.0), MARKER);
         }
     }
 
@@ -337,10 +497,10 @@ impl App {
         self.ruler(ui, rr);
         let wr = Rect::from_min_max(pos2(tr.left(), rr.bottom()), tr.max);
         let p = ui.painter_at(rect);
-        p.rect_filled(Rect::from_min_max(rect.min, pos2(rect.right(), rr.bottom())), 0.0, Color32::from_gray(30));
-        p.rect_filled(wr, 0.0, Color32::from_gray(16));
-        p.rect_filled(Rect::from_min_max(pos2(rect.left(), rr.bottom()), pos2(wr.left(), rect.bottom())), 0.0, Color32::from_gray(26));
-        p.text(pos2(rect.left() + 6.0, rr.bottom() + 4.0), Align2::LEFT_TOP, "Wave", FontId::proportional(11.0), Color32::GRAY);
+        p.rect_filled(Rect::from_min_max(rect.min, pos2(rect.right(), rr.bottom())), 0.0, PANEL);
+        p.rect_filled(wr, 0.0, BG);
+        p.rect_filled(Rect::from_min_max(pos2(rect.left(), rr.bottom()), pos2(wr.left(), rect.bottom())), 0.0, PANEL);
+        p.text(pos2(rect.left() + 6.0, rr.bottom() + 4.0), Align2::LEFT_TOP, "WAVE", FontId::proportional(9.5), MUTED);
         let mid = wr.center().y;
         p.line_segment([pos2(wr.left(), mid), pos2(wr.right(), mid)], Stroke::new(1.0, Color32::from_gray(50)));
         if let Some(au) = self.audio.clone() {
@@ -359,7 +519,7 @@ impl App {
                     for &v in &au.mono[i0..i1.min(au.len())] { lo = lo.min(v); hi = hi.max(v); }
                 }
                 let x = wr.left() + px as f32 + 0.5;
-                shapes.push(egui::Shape::line_segment([pos2(x, mid - hi * h * 1.0), pos2(x, (mid - lo * h * 1.0).max(mid - hi * h * 1.0 + 1.0))], Stroke::new(1.0, Color32::from_rgb(70, 150, 220))));
+                shapes.push(egui::Shape::line_segment([pos2(x, mid - hi * h * 1.0), pos2(x, (mid - lo * h * 1.0).max(mid - hi * h * 1.0 + 1.0))], Stroke::new(1.0, ACCENT)));
             }
             ui.painter_at(wr).extend(shapes);
         }
@@ -370,8 +530,8 @@ impl App {
     fn spectrum(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let tr = Rect::from_min_max(pos2(rect.left() + GUTTER, rect.top()), rect.max);
         let p = ui.painter_at(rect);
-        p.rect_filled(rect, 0.0, Color32::from_gray(10));
-        p.rect_filled(Rect::from_min_max(rect.min, pos2(tr.left(), rect.bottom())), 0.0, Color32::from_gray(26));
+        p.rect_filled(rect, 0.0, BG);
+        p.rect_filled(Rect::from_min_max(rect.min, pos2(tr.left(), rect.bottom())), 0.0, PANEL);
         let fy = |f: f32| tr.bottom() - ((f / SPEC_FMIN).ln() / (SPEC_FMAX / SPEC_FMIN).ln()) * tr.height();
         if !self.live_spec {
             if let (Some(tex), Some(au)) = (&self.spec_tex, &self.audio) {
@@ -379,12 +539,12 @@ impl App {
                 let uv = Rect::from_min_max(pos2((self.vstart / d) as f32, 0.0), pos2(((self.vstart + self.vlen) / d) as f32, 1.0));
                 p.image(tex.id(), tr, uv, Color32::WHITE);
             } else {
-                p.text(tr.center(), Align2::CENTER_CENTER, "Analysing…", FontId::proportional(13.0), Color32::GRAY);
+                p.text(tr.center(), Align2::CENTER_CENTER, "Analysing…", FontId::proportional(13.0), MUTED);
             }
             for f in [100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0] {
                 let y = fy(f);
-                p.line_segment([pos2(tr.left(), y), pos2(tr.left() + 6.0, y)], Stroke::new(1.0, Color32::GRAY));
-                p.text(pos2(rect.left() + 6.0, y), Align2::LEFT_CENTER, if f >= 1000.0 { format!("{}k", f / 1000.0) } else { format!("{f}") }, FontId::proportional(10.0), Color32::LIGHT_GRAY);
+                p.line_segment([pos2(tr.left(), y), pos2(tr.left() + 6.0, y)], Stroke::new(1.0, MUTED));
+                p.text(pos2(rect.left() + 6.0, y), Align2::LEFT_CENTER, if f >= 1000.0 { format!("{}k", f / 1000.0) } else { format!("{f}") }, FontId::proportional(10.0), MUTED);
             }
             self.time_input(ui, tr, "spec");
             self.overlays(ui, tr, rect);
@@ -412,16 +572,16 @@ impl App {
             for f in [100.0, 1000.0, 10000.0f32] {
                 let x = tr.left() + ((f / SPEC_FMIN).ln() / (fmax / SPEC_FMIN).ln()) * tr.width();
                 p.line_segment([pos2(x, tr.top()), pos2(x, tr.bottom())], Stroke::new(1.0, Color32::from_gray(50)));
-                p.text(pos2(x + 2.0, tr.bottom() - 2.0), Align2::LEFT_BOTTOM, format!("{f} Hz"), FontId::proportional(10.0), Color32::GRAY);
+                p.text(pos2(x + 2.0, tr.bottom() - 2.0), Align2::LEFT_BOTTOM, format!("{f} Hz"), FontId::proportional(10.0), MUTED);
             }
         }
-        p.text(pos2(rect.left() + 6.0, rect.top() + 4.0), Align2::LEFT_TOP, if self.live_spec { "Live" } else { "Spectrum" }, FontId::proportional(11.0), Color32::from_gray(200));
+        p.text(pos2(rect.left() + 6.0, rect.top() + 4.0), Align2::LEFT_TOP, if self.live_spec { "LIVE" } else { "SPECTRUM" }, FontId::proportional(11.0), MUTED);
     }
 
     fn piano_roll(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let tr = Rect::from_min_max(pos2(rect.left() + GUTTER, rect.top()), rect.max);
         let p = ui.painter_at(rect);
-        p.rect_filled(rect, 0.0, Color32::from_gray(18));
+        p.rect_filled(rect, 0.0, BG);
         let chord_h = 18.0;
         let cr = Rect::from_min_size(tr.min, vec2(tr.width(), chord_h));
         let gr = Rect::from_min_max(pos2(tr.left(), cr.bottom()), tr.max);
@@ -445,7 +605,7 @@ impl App {
         }
         // beat grid from ruler steps
         let kr = Rect::from_min_max(pos2(rect.left(), cr.bottom()), pos2(gr.left(), rect.bottom()));
-        p.rect_filled(kr, 0.0, Color32::from_gray(26));
+        p.rect_filled(kr, 0.0, PANEL);
         let mut tone: Option<i32> = None;
         let kresp = ui.interact(kr, ui.id().with("keys"), Sense::click());
         for m in lo..=hi {
@@ -459,15 +619,15 @@ impl App {
             let f = 440.0 * 2f32.powf((m - 69) as f32 / 12.0);
             self.player.shared.lock().unwrap().tone = (f, 0.5);
         }
-        p.text(pos2(rect.left() + 6.0, rect.top() + 4.0), Align2::LEFT_TOP, "Piano", FontId::proportional(11.0), Color32::from_gray(200));
+        p.text(pos2(rect.left() + 6.0, rect.top() + 4.0), Align2::LEFT_TOP, "PIANO", FontId::proportional(9.5), MUTED);
         // chords strip
-        p.rect_filled(cr, 0.0, Color32::from_gray(30));
+        p.rect_filled(cr, 0.0, PANEL);
         if let Some(a) = &self.analysis {
             for c in &a.chords {
                 if c.end < self.vstart || c.start > self.vstart + self.vlen || c.name == "N" { continue; }
                 let (x0, x1) = (self.x_of(c.start, tr).max(tr.left()), self.x_of(c.end, tr).min(tr.right()));
                 let cell = Rect::from_x_y_ranges(x0..=x1, cr.y_range()).shrink2(vec2(0.5, 1.0));
-                p.rect_filled(cell, 3.0, Color32::from_rgb(50, 80, 120));
+                p.rect_filled(cell, 3.0, RAISED);
                 p.with_clip_rect(cell).text(pos2(cell.left() + 4.0, cell.center().y), Align2::LEFT_CENTER, &c.name, FontId::proportional(12.0), Color32::WHITE);
             }
             let pp = ui.painter_at(gr);
@@ -482,18 +642,118 @@ impl App {
                 if nr.width() > 24.0 && rh > 9.0 { pp.text(pos2(nr.left() + 3.0, nr.center().y), Align2::LEFT_CENTER, note_name(n.midi), FontId::proportional(9.0), Color32::BLACK); }
             }
         } else {
-            p.text(gr.center(), Align2::CENTER_CENTER, "Detecting notes…", FontId::proportional(13.0), Color32::GRAY);
+            p.text(gr.center(), Align2::CENTER_CENTER, "Detecting notes…", FontId::proportional(13.0), MUTED);
         }
         self.time_input(ui, gr, "roll");
         self.overlays(ui, gr, Rect::from_min_max(cr.min, gr.max));
     }
 
+    // ---------- actions (shared by buttons and keyboard shortcuts) ----------
+    fn open_dialog(&mut self) {
+        if let Some(f) = rfd::FileDialog::new().add_filter("Audio", &["mp3", "wav", "flac", "ogg", "m4a", "aac", "aif", "aiff", "mp4"]).pick_file() {
+            self.save_sidecar();
+            self.open(f);
+        }
+    }
+    fn apply_pitch(&mut self) { self.p.pitch = self.semis as f32 + self.cents / 100.0; self.dirty = true; }
+    fn insert_timestamp(&mut self) {
+        self.notes_text.push_str(&format!("{}[{}] ", if self.notes_text.is_empty() || self.notes_text.ends_with('\n') { "" } else { "\n" }, fmt_time(self.pos)));
+        self.dirty = true;
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        if self.show_help && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) { self.show_help = false; return; }
+        let typing = ctx.wants_keyboard_input();
+        let mut fired = vec![];
+        ctx.input_mut(|i| {
+            for k in &self.keys {
+                if typing && !k.mods.command { continue; }
+                if i.consume_key(k.mods, k.key) { fired.push(k.act); }
+            }
+        });
+        for a in fired { self.run(a); }
+    }
+
+    fn run(&mut self, a: Act) {
+        use Act::*;
+        let asst = self.mode == Mode::Assisted;
+        let d = self.dur();
+        let centre = self.vstart + self.vlen / 2.0;
+        let pos = self.pos;
+        match a {
+            PlayPause => self.toggle_play(),
+            Stop => self.stop(),
+            PrevMarker => self.jump_marker(-1),
+            NextMarker => self.jump_marker(1),
+            SeekBack => self.seek(pos - 2.0),
+            SeekFwd => self.seek(pos + 2.0),
+            SeekBackBig => self.seek(pos - 10.0),
+            SeekFwdBig => self.seek(pos + 10.0),
+            Start => self.seek(0.0),
+            End => self.seek(d),
+            Loop => { self.p.looping = !self.p.looping; self.dirty = true; }
+            SetLoopA if d > 0.0 => { self.p.loop_a = pos; if self.p.loop_b <= pos { self.p.loop_b = d; } self.p.looping = true; self.dirty = true; }
+            SetLoopB if d > 0.0 => { self.p.loop_b = pos; if self.p.loop_a >= pos { self.p.loop_a = 0.0; } self.p.looping = true; self.dirty = true; }
+            LoopSel => if let Some((x, y)) = self.sel { self.set_loop(x, y) },
+            LoopWhole => { self.p.loop_a = 0.0; self.p.loop_b = d; self.dirty = true; }
+            LoopSection if self.p.looping => { self.p.looping = false; self.dirty = true; }
+            LoopSection if d > 0.0 => {
+                let (start, end) = marker_section(&self.markers, pos, d);
+                self.set_loop(start, end);
+                self.seek(start);
+            }
+            AddMarker if d > 0.0 => self.add_marker(pos),
+            DelMarker => {
+                let near = self.markers.iter().enumerate().min_by(|x, y| (x.1.t - pos).abs().total_cmp(&(y.1.t - pos).abs())).map(|x| x.0);
+                if let Some(i) = near { self.markers.remove(i); self.dirty = true; }
+            }
+            ZoomIn => self.zoom(0.6, centre),
+            ZoomOut => self.zoom(1.6, centre),
+            Fit => { self.vstart = 0.0; self.vlen = d; }
+            PanLeft => { self.vstart -= self.vlen * 0.2; self.clamp_view(); }
+            PanRight => { self.vstart += self.vlen * 0.2; self.clamp_view(); }
+            SpeedUp => { self.p.speed = (self.p.speed + 0.05).min(2.0); self.dirty = true; }
+            SpeedDown => { self.p.speed = (self.p.speed - 0.05).max(0.25); self.dirty = true; }
+            SpeedReset => { self.p.speed = 1.0; self.dirty = true; }
+            PitchUp => { self.semis = (self.semis + 1).min(12); self.apply_pitch(); }
+            PitchDown => { self.semis = (self.semis - 1).max(-12); self.apply_pitch(); }
+            CentsUp => { self.cents = (self.cents + 5.0).min(50.0); self.apply_pitch(); }
+            CentsDown => { self.cents = (self.cents - 5.0).max(-50.0); self.apply_pitch(); }
+            PitchReset => { self.semis = 0; self.cents = 0.0; self.apply_pitch(); }
+            VolUp => self.p.volume = (self.p.volume + 0.05).min(1.5),
+            VolDown => self.p.volume = (self.p.volume - 0.05).max(0.0),
+            VocalCut => self.p.vocal_cut = !self.p.vocal_cut,
+            Mono => self.p.mono = !self.p.mono,
+            EqFlat => self.p.eq = [0.0; 5],
+            Open => self.open_dialog(),
+            Demo => self.load_demo(),
+            Save => self.save_sidecar(),
+            Timestamp => { self.tab = Tab::Notes; self.insert_timestamp(); }
+            Help => self.show_help = !self.show_help,
+            ToggleMode => self.mode = if asst { Mode::Minimal } else { Mode::Assisted },
+            ToggleFx => self.show_fx = !self.show_fx,
+            ToggleFollow => self.follow = !self.follow,
+            ToggleWave if asst => self.show_wave = !self.show_wave,
+            ToggleSpec if asst => self.show_spec = !self.show_spec,
+            ToggleRoll if asst => self.show_roll = !self.show_roll,
+            TogglePitch if asst => self.show_tuning = !self.show_tuning,
+            LiveSpec if asst => self.live_spec = !self.live_spec,
+            TabMarkers => self.tab = Tab::Markers,
+            TabNotes => self.tab = Tab::Notes,
+            TabFx => { self.show_fx = true; self.tab = Tab::Fx; }
+            TabChords if asst => self.tab = Tab::Chords,
+            _ => {}
+        }
+    }
+
     // ---------- side panels ----------
     fn markers_tab(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            if ui.button("➕ Add at playhead (M)").clicked() { let t = self.pos; self.add_marker(t); }
+            let k = keytext(ui.ctx(), Act::AddMarker);
+            if ui.button(format!("+ Add at playhead   {k}")).clicked() { let t = self.pos; self.add_marker(t); }
         });
-        ui.label("Click ▶ to jump, ⟲ to loop from a marker to the next one.");
+        if self.markers.is_empty() { ui.label(egui::RichText::new("No markers yet.").color(MUTED)); }
+        else { ui.label(egui::RichText::new("▶ jump · ⟲ loop to next marker").size(11.0).color(MUTED)); }
         ui.separator();
         let mut del = None;
         let mut act: Option<(usize, u8)> = None;
@@ -501,11 +761,11 @@ impl App {
         egui::ScrollArea::vertical().show(ui, |ui| {
             for (i, m) in self.markers.iter_mut().enumerate() {
                 ui.horizontal(|ui| {
-                    if ui.small_button("▶").on_hover_text("Go to marker").clicked() { act = Some((i, 0)); }
-                    if ui.small_button("⟲").on_hover_text("Loop this section").clicked() { act = Some((i, 1)); }
+                    if ui.small_button("▶").on_hover_text(format!("Go to marker  ({} / {})", keytext(ui.ctx(), Act::PrevMarker), keytext(ui.ctx(), Act::NextMarker))).clicked() { act = Some((i, 0)); }
+                    if ui.small_button("⟲").on_hover_text(format!("Loop this section  ({})", keytext(ui.ctx(), Act::LoopSection))).clicked() { act = Some((i, 1)); }
                     ui.label(egui::RichText::new(fmt_time(m.t)).monospace());
                     if ui.add(egui::TextEdit::singleline(&mut m.name).desired_width(90.0)).changed() { self.dirty = true; }
-                    if ui.small_button("✖").clicked() { del = Some(i); }
+                    if ui.small_button("✖").on_hover_text(format!("Delete marker  ({} deletes the nearest)", keytext(ui.ctx(), Act::DelMarker))).clicked() { del = Some(i); }
                 });
             }
         });
@@ -521,7 +781,7 @@ impl App {
     }
 
     fn fx_tab(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Equaliser");
+        caption(ui, "Equaliser");
         ui.horizontal(|ui| {
             for (i, f) in ["80", "250", "1k", "4k", "10k"].iter().enumerate() {
                 ui.vertical(|ui| {
@@ -530,15 +790,15 @@ impl App {
                 });
             }
         });
-        if ui.button("Flat").clicked() { self.p.eq = [0.0; 5]; }
+        if ui.button("Flat").on_hover_text(tip(ui.ctx(), "Flatten EQ", Act::EqFlat)).clicked() { self.p.eq = [0.0; 5]; }
         ui.separator();
-        ui.heading("Effects");
-        ui.add(egui::Slider::new(&mut self.p.volume, 0.0..=1.5).text("Volume"));
+        caption(ui, "Effects");
+        ui.add(egui::Slider::new(&mut self.p.volume, 0.0..=1.5).text(format!("Volume ({}/{})", keytext(ui.ctx(), Act::VolDown), keytext(ui.ctx(), Act::VolUp))));
         ui.add(egui::Slider::new(&mut self.p.reverb, 0.0..=1.0).text("Reverb"));
         ui.add(egui::Slider::new(&mut self.p.echo, 0.0..=1.0).text("Echo"));
         ui.add(egui::Slider::new(&mut self.p.echo_time, 0.05..=1.0).text("Echo time (s)"));
-        ui.checkbox(&mut self.p.vocal_cut, "Reduce centre (vocals)");
-        ui.checkbox(&mut self.p.mono, "Mono");
+        ui.checkbox(&mut self.p.vocal_cut, format!("Reduce centre (vocals)   {}", keytext(ui.ctx(), Act::VocalCut)));
+        ui.checkbox(&mut self.p.mono, format!("Mono   {}", keytext(ui.ctx(), Act::Mono)));
     }
 
     fn chords_tab(&mut self, ui: &mut egui::Ui) {
@@ -556,10 +816,7 @@ impl App {
     }
 
     fn notes_tab(&mut self, ui: &mut egui::Ui) {
-        if ui.button("Insert timestamp").clicked() {
-            self.notes_text.push_str(&format!("{}[{}] ", if self.notes_text.is_empty() || self.notes_text.ends_with('\n') { "" } else { "\n" }, fmt_time(self.pos)));
-            self.dirty = true;
-        }
+        if ui.button(format!("Insert timestamp   {}", keytext(ui.ctx(), Act::Timestamp))).clicked() { self.insert_timestamp(); }
         let h = ui.available_height();
         egui::ScrollArea::vertical().max_height(h).show(ui, |ui| {
             if ui.add_sized(ui.available_size(), egui::TextEdit::multiline(&mut self.notes_text).hint_text("Write your transcription notes here…")).changed() { self.dirty = true; }
@@ -612,19 +869,7 @@ impl eframe::App for App {
         }
         if let Some(f) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone())) { self.open(f); }
 
-        // keyboard
-        if !ctx.wants_keyboard_input() {
-            let (space, m, l, left, right, home, shift, up, down) = ctx.input(|i| (i.key_pressed(egui::Key::Space), i.key_pressed(egui::Key::M), i.key_pressed(egui::Key::L), i.key_pressed(egui::Key::ArrowLeft), i.key_pressed(egui::Key::ArrowRight), i.key_pressed(egui::Key::Home), i.modifiers.shift, i.key_pressed(egui::Key::ArrowUp), i.key_pressed(egui::Key::ArrowDown)));
-            let step = if shift { 10.0 } else { 2.0 };
-            if space { self.toggle_play(); }
-            if m && self.audio.is_some() { let t = self.pos; self.add_marker(t); }
-            if l { self.p.looping = !self.p.looping; self.dirty = true; }
-            if left { self.seek(self.pos - step); }
-            if right { self.seek(self.pos + step); }
-            if home { self.seek(0.0); }
-            if up { self.p.speed = (self.p.speed + 0.05).min(2.0); }
-            if down { self.p.speed = (self.p.speed - 0.05).max(0.25); }
-        }
+        self.shortcuts(ctx);
 
         // follow playhead
         if self.follow && self.p.playing && self.pos > self.vstart + self.vlen * 0.95 { self.vstart = self.pos - self.vlen * 0.05; self.clamp_view(); }
@@ -634,73 +879,67 @@ impl eframe::App for App {
         // ---- UI ----
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(if self.name.is_empty() { "Scribe – drop an audio file to start".into() } else { format!("{} – Scribe", self.name) }));
         let assisted = self.mode == Mode::Assisted;
-        let bar = egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(12.0, 8.0));
+        let bar = egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(16.0, 12.0));
         egui::TopBottomPanel::top("transport").frame(bar).show(ctx, |ui| {
             ui.horizontal(|ui| {
-                if ui.button("Open").clicked() {
-                    if let Some(f) = rfd::FileDialog::new().add_filter("Audio", &["mp3", "wav", "flac", "ogg", "m4a", "aac", "aif", "aiff", "mp4"]).pick_file() { self.save_sidecar(); self.open(f); }
-                }
+                if ui.button("Open").on_hover_text(tip(ctx, "Open audio", Act::Open)).clicked() { self.open_dialog(); }
                 ui.menu_button("More", |ui| {
-                    if ui.button("Load demo tune").clicked() { ui.close_menu(); self.load_demo(); }
-                    if ui.button("Save markers & notes").clicked() { ui.close_menu(); self.save_sidecar(); }
+                    if ui.add(egui::Button::new("Load demo tune").shortcut_text(keytext(ctx, Act::Demo))).clicked() { ui.close_menu(); self.load_demo(); }
+                    if ui.add(egui::Button::new("Save markers & notes").shortcut_text(keytext(ctx, Act::Save))).clicked() { ui.close_menu(); self.save_sidecar(); }
+                    if ui.add(egui::Button::new("Keyboard shortcuts").shortcut_text(keytext(ctx, Act::Help))).clicked() { ui.close_menu(); self.show_help = true; }
                     ui.separator();
-                    ui.checkbox(&mut self.follow, "Follow playhead");
-                    ui.checkbox(&mut self.show_fx, "FX & EQ panel");
+                    let lbl = |t: &str, a: Act| format!("{t}   {}", keytext(ctx, a));
+                    ui.checkbox(&mut self.follow, lbl("Follow playhead", Act::ToggleFollow));
+                    ui.checkbox(&mut self.show_fx, lbl("FX & EQ panel", Act::ToggleFx));
                     if assisted {
-                        ui.checkbox(&mut self.show_tuning, "Pitch & level");
-                        ui.checkbox(&mut self.show_wave, "Waveform");
-                        ui.checkbox(&mut self.show_spec, "Spectrum");
-                        ui.checkbox(&mut self.show_roll, "Piano roll");
+                        ui.checkbox(&mut self.show_tuning, lbl("Pitch & level", Act::TogglePitch));
+                        ui.checkbox(&mut self.show_wave, lbl("Waveform", Act::ToggleWave));
+                        ui.checkbox(&mut self.show_spec, lbl("Spectrogram", Act::ToggleSpec));
+                        ui.checkbox(&mut self.show_roll, lbl("Piano roll", Act::ToggleRoll));
                     }
                 });
+                ui.add_space(12.0);
+                if ui.button("⏮").on_hover_text(tip(ctx, "Previous marker", Act::PrevMarker)).clicked() { self.jump_marker(-1); }
+                let play = egui::Button::new(egui::RichText::new(if self.p.playing { "⏸" } else { "▶" }).size(16.0).color(Color32::BLACK)).fill(ACCENT).rounding(20.0).min_size(vec2(40.0, 40.0));
+                if ui.add(play).on_hover_text(tip(ctx, "Play / pause", Act::PlayPause)).clicked() { self.toggle_play(); }
+                if ui.button("⏹").on_hover_text(tip(ctx, "Stop", Act::Stop)).clicked() { self.stop(); }
+                if ui.button("⏭").on_hover_text(tip(ctx, "Next marker", Act::NextMarker)).clicked() { self.jump_marker(1); }
                 ui.add_space(8.0);
-                if ui.button("⏮").on_hover_text("Previous marker").clicked() { self.jump_marker(-1); }
-                let play = egui::Button::new(egui::RichText::new(if self.p.playing { "⏸" } else { "▶" }).size(16.0).color(Color32::BLACK)).fill(ACCENT).min_size(vec2(44.0, 30.0));
-                if ui.add(play).on_hover_text("Play / pause (Space)").clicked() { self.toggle_play(); }
-                if ui.button("⏹").on_hover_text("Stop").clicked() { self.stop(); }
-                if ui.button("⏭").on_hover_text("Next marker").clicked() { self.jump_marker(1); }
-                ui.label(egui::RichText::new(format!("{} / {}", fmt_time(self.pos), fmt_time(self.dur()))).monospace().size(16.0));
-                ui.separator();
-                if ui.selectable_label(self.p.looping, "Loop").on_hover_text("Toggle loop (L)").clicked() { self.p.looping = !self.p.looping; self.dirty = true; }
-                if ui.add_enabled(self.sel.is_some(), egui::Button::new("Loop selection")).clicked() { if let Some((a, b)) = self.sel { self.set_loop(a, b); } }
-                if ui.button("Whole file").clicked() { self.p.loop_a = 0.0; self.p.loop_b = self.dur(); self.dirty = true; }
-                if self.p.looping { ui.label(egui::RichText::new(format!("{} – {}", fmt_time(self.p.loop_a), fmt_time(self.p.loop_b))).monospace().weak()); }
+                ui.label(egui::RichText::new(fmt_time(self.pos)).monospace().size(24.0));
+                ui.label(egui::RichText::new(format!("/ {}", fmt_time(self.dur()))).monospace().size(14.0).color(MUTED));
+                ui.add_space(8.0);
+                if ui.selectable_label(self.p.looping, "Loop").on_hover_text(tip(ctx, "Loop on / off", Act::Loop)).clicked() { self.run(Act::Loop); }
+                if ui.add_enabled(self.sel.is_some(), egui::Button::new("Loop selection")).on_hover_text(tip(ctx, "Loop the selection", Act::LoopSel)).clicked() { self.run(Act::LoopSel); }
+                if ui.button("Whole file").on_hover_text(tip(ctx, "Loop the whole file", Act::LoopWhole)).clicked() { self.run(Act::LoopWhole); }
+                if self.p.looping { ui.label(egui::RichText::new(format!("{} – {}", fmt_time(self.p.loop_a), fmt_time(self.p.loop_b))).monospace().color(MUTED)); }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.menu_button("?", |ui| {
-                        ui.label(egui::RichText::new("Keyboard shortcuts").strong());
-                        egui::Grid::new("keys").num_columns(2).spacing([20.0, 4.0]).show(ui, |ui| {
-                            for (k, d) in [("Space", "Play / pause"), ("M", "Add marker at playhead"), ("L", "Toggle loop"), ("← / →", "Seek 2 s (Shift: 10 s)"), ("Home", "Back to start"), ("↑ / ↓", "Speed ±5%"), ("Scroll / pinch", "Zoom"), ("Shift + scroll", "Pan"), ("Drag", "Select a region"), ("Right-click", "Marker, play from here, loop selection")] {
-                                ui.label(egui::RichText::new(k).monospace());
-                                ui.label(d);
-                                ui.end_row();
-                            }
-                        });
-                    });
-                    ui.selectable_value(&mut self.mode, Mode::Assisted, "Assisted");
-                    ui.selectable_value(&mut self.mode, Mode::Minimal, "Minimal");
+                    if ui.button("?").on_hover_text(tip(ctx, "Keyboard shortcuts", Act::Help)).clicked() { self.show_help = !self.show_help; }
+                    ui.selectable_value(&mut self.mode, Mode::Assisted, "Assisted").on_hover_text(tip(ctx, "Switch mode", Act::ToggleMode));
+                    ui.selectable_value(&mut self.mode, Mode::Minimal, "Minimal").on_hover_text(tip(ctx, "Switch mode", Act::ToggleMode));
                     ui.add_space(8.0);
-                    if ui.button("Fit").clicked() { self.vstart = 0.0; self.vlen = self.dur(); }
-                    if ui.button("−").on_hover_text("Zoom out").clicked() { self.zoom(1.6, self.vstart + self.vlen / 2.0); }
-                    if ui.button("+").on_hover_text("Zoom in").clicked() { self.zoom(0.6, self.vstart + self.vlen / 2.0); }
+                    if ui.button("Fit").on_hover_text(tip(ctx, "Fit whole file", Act::Fit)).clicked() { self.run(Act::Fit); }
+                    if ui.button("−").on_hover_text(tip(ctx, "Zoom out", Act::ZoomOut)).clicked() { self.run(Act::ZoomOut); }
+                    if ui.button("+").on_hover_text(tip(ctx, "Zoom in", Act::ZoomIn)).clicked() { self.run(Act::ZoomIn); }
                 });
             });
-            ui.add_space(4.0);
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let mut sp = self.p.speed * 100.0;
-                ui.label("Speed");
+                caption(ui, "Speed");
                 if ui.add(egui::Slider::new(&mut sp, 25.0..=200.0).suffix("%").integer()).changed() { self.p.speed = sp / 100.0; self.dirty = true; }
-                if ui.small_button("Reset").clicked() { self.p.speed = 1.0; }
+                if ui.small_button("Reset").on_hover_text(tip(ctx, "Reset speed", Act::SpeedReset)).clicked() { self.run(Act::SpeedReset); }
                 if assisted && self.show_tuning {
-                ui.separator();
-                ui.label("Pitch");
-                let mut ch = ui.add(egui::Slider::new(&mut self.semis, -12..=12).suffix(" st")).changed();
-                ch |= ui.add(egui::Slider::new(&mut self.cents, -50.0..=50.0).suffix(" ¢").integer()).changed();
-                if ui.small_button("Reset").clicked() { self.semis = 0; self.cents = 0.0; ch = true; }
-                if ch { self.p.pitch = self.semis as f32 + self.cents / 100.0; self.dirty = true; }
-                ui.separator();
-                let (r, _) = ui.allocate_exact_size(vec2(60.0, 8.0), Sense::hover());
-                ui.painter().rect_filled(r, 4.0, Color32::from_gray(40));
-                ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width() * self.level.min(1.0), r.height())), 4.0, if self.level > 1.0 { Color32::RED } else { Color32::from_rgb(80, 200, 120) });
+                    ui.add_space(12.0);
+                    caption(ui, "Pitch");
+                    let mut ch = ui.add(egui::Slider::new(&mut self.semis, -12..=12).suffix(" st")).changed();
+                    ch |= ui.add(egui::Slider::new(&mut self.cents, -50.0..=50.0).suffix(" ¢").integer()).changed();
+                    if ui.small_button("Reset").on_hover_text(tip(ctx, "Reset pitch", Act::PitchReset)).clicked() { self.semis = 0; self.cents = 0.0; ch = true; }
+                    if ch { self.apply_pitch(); }
+                    ui.add_space(12.0);
+                    caption(ui, "Level");
+                    let (r, _) = ui.allocate_exact_size(vec2(60.0, 6.0), Sense::hover());
+                    ui.painter().rect_filled(r, 3.0, BORDER);
+                    ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width() * self.level.min(1.0), r.height())), 3.0, if self.level > 1.0 { Color32::RED } else { ACCENT });
                 }
             });
         });
@@ -711,7 +950,7 @@ impl eframe::App for App {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(egui::RichText::new(&self.status).weak());
                     if let Some(a) = &self.audio { ui.label(egui::RichText::new(format!("{} Hz", a.sr)).weak()); }
-                    ui.label(egui::RichText::new("Space play · M marker · L loop · Left/Right seek · Up/Down speed · scroll zoom · drag select").weak().small());
+                    ui.label(egui::RichText::new(format!("{} shortcuts", keytext(ctx, Act::Help))).small().color(MUTED));
                 });
             });
         });
@@ -721,7 +960,8 @@ impl eframe::App for App {
             ui.horizontal(|ui| {
                 for (t, n) in [(Tab::Markers, "Markers"), (Tab::Fx, "FX & EQ"), (Tab::Chords, "Chords"), (Tab::Notes, "Notes")] {
                     if (!assisted && t == Tab::Chords) || (!self.show_fx && t == Tab::Fx) { continue; }
-                    if ui.selectable_label(self.tab == t, n).clicked() { self.tab = t; }
+                    let a = match t { Tab::Markers => Act::TabMarkers, Tab::Fx => Act::TabFx, Tab::Chords => Act::TabChords, Tab::Notes => Act::TabNotes };
+                    if ui.selectable_label(self.tab == t, n).on_hover_text(tip(ctx, n, a)).clicked() { self.tab = t; }
                 }
             });
             ui.separator();
@@ -733,7 +973,7 @@ impl eframe::App for App {
             }
         });
 
-        egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::from_gray(12))).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::none().fill(BG)).show(ctx, |ui| {
             let full = ui.available_rect_before_wrap();
             let weights = [(self.show_wave || !assisted, 1.0f32), (assisted && self.show_spec, 1.3), (assisted && self.show_roll, 1.7)];
             let total: f32 = weights.iter().filter(|w| w.0).map(|w| w.1).sum();
@@ -759,6 +999,33 @@ impl eframe::App for App {
                 }
             }
         });
+
+        if self.show_help {
+            let mut open = true;
+            egui::Window::new("Keyboard shortcuts").open(&mut open).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0)).show(ctx, |ui| {
+                egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 140.0).max(200.0)).show(ui, |ui| {
+                    ui.spacing_mut().interact_size.y = 18.0;
+                    let mut groups: Vec<&str> = vec![];
+                    for k in KEYS { if !groups.contains(&k.group) { groups.push(k.group); } }
+                    egui::Grid::new("keys").num_columns(2).spacing([28.0, 5.0]).show(ui, |ui| {
+                        for (gi, g) in groups.into_iter().enumerate() {
+                            if gi > 0 { ui.label(egui::RichText::new(" ").size(4.0)); ui.end_row(); }
+                            caption(ui, g);
+                            ui.end_row();
+                            for k in KEYS.iter().filter(|k| k.group == g) {
+                                ui.label(egui::RichText::new(shown(ctx, k)).monospace().color(ACCENT));
+                                ui.label(k.label);
+                                ui.end_row();
+                            }
+                        }
+                    });
+                    ui.add_space(8.0);
+                    caption(ui, "Mouse");
+                    ui.label(egui::RichText::new("Click: seek · Drag: select · Scroll / pinch: zoom · Shift+scroll: pan · Right-click: marker, play from here, loop selection").size(11.0).color(MUTED));
+                });
+            });
+            self.show_help = open;
+        }
 
         // write edits back to the audio thread (playing is owned by the audio thread)
         {
@@ -820,4 +1087,38 @@ fn main() -> eframe::Result<()> {
         style(&cc.egui_ctx);
         Ok(Box::new(App::new(shot, open)))
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marker_section_between_two_markers() {
+        let m = |t: f64| Marker { t, name: String::new() };
+        let two = [m(10.0), m(20.0)];
+        for pos in [0.0, 10.0, 15.0, 20.0, 99.0] { assert_eq!(marker_section(&two, pos, 100.0), (10.0, 20.0)); }
+        let three = [m(10.0), m(20.0), m(30.0)];
+        assert_eq!(marker_section(&three, 25.0, 100.0), (20.0, 30.0));
+        assert_eq!(marker_section(&three, 30.0, 100.0), (20.0, 30.0));
+        assert_eq!(marker_section(&[m(10.0)], 12.0, 100.0), (10.0, 100.0));
+        assert_eq!(marker_section(&[], 5.0, 100.0), (0.0, 100.0));
+    }
+
+    #[test]
+    fn shortcuts_are_unique_and_specific_first() {
+        for (i, a) in KEYS.iter().enumerate() {
+            for b in &KEYS[i + 1..] {
+                assert!(!(a.key == b.key && a.mods == b.mods), "duplicate binding: {} / {}", a.label, b.label);
+            }
+        }
+        // a shortcut with fewer modifiers must come after any more specific one on the same key
+        let order = sorted_keys();
+        for (i, a) in order.iter().enumerate() {
+            for b in &order[..i] {
+                let n = |m: Modifiers| m.alt as u8 + m.shift as u8 + m.command as u8;
+                assert!(!(a.key == b.key && n(a.mods) > n(b.mods)), "{} shadowed by {}", a.label, b.label);
+            }
+        }
+    }
 }

@@ -27,15 +27,7 @@ Chord and note detection are estimates, so check them against your ears.
 
 ## Shortcuts
 
-| Key | Action |
-| --- | --- |
-| Space | Play / pause |
-| M | Add marker at playhead |
-| L | Toggle loop |
-| ← / → | Seek 2 s (10 s with Shift) |
-| ↑ / ↓ | Speed ±5% |
-| Scroll / pinch | Zoom; Shift+scroll to pan |
-| Drag | Select a region (right-click to loop it) |
+Every action has a keyboard shortcut, and all of them are listed in the app: press **?** (or the **?** button). Hover any button to see its key. The main ones: Space play/pause, M marker, L loop, I/O loop start/end, [ ] jump between markers, ↑/↓ speed, Shift+↑/↓ pitch, A switch mode.
 
 ## Build and run
 
