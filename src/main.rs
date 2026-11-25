@@ -11,6 +11,46 @@ use std::time::Instant;
 
 const GUTTER: f32 = 52.0;
 const ACCENT: Color32 = Color32::from_rgb(90, 170, 255);
+const PANEL: Color32 = Color32::from_rgb(24, 26, 31);
+
+/// App icon: dark rounded tile, waveform bars, playhead.
+fn icon() -> egui::IconData {
+    const N: usize = 256;
+    let bars = [0.25f32, 0.5, 0.8, 0.55, 0.95, 0.4, 0.65, 0.3];
+    let mut rgba = vec![0u8; N * N * 4];
+    for y in 0..N {
+        for x in 0..N {
+            let (fx, fy) = (x as f32 / N as f32, y as f32 / N as f32);
+            let (dx, dy) = ((fx - 0.5).abs() - 0.5 + 0.18, (fy - 0.5).abs() - 0.5 + 0.18);
+            let d = (dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - 0.18) * N as f32;
+            let a = (0.5 - d).clamp(0.0, 1.0);
+            if a == 0.0 { continue; }
+            let g = 20.0 + 22.0 * fy;
+            let mut c = [g as u8, (g + 4.0) as u8, (g + 14.0) as u8];
+            let i = ((fx - 0.14) / 0.72 * bars.len() as f32).floor();
+            if (0.0..bars.len() as f32).contains(&i) {
+                let local = ((fx - 0.14) / 0.72 * bars.len() as f32).fract();
+                if (0.2..0.8).contains(&local) && (fy - 0.5).abs() < bars[i as usize] * 0.32 { c = [90, 170, 255]; }
+            }
+            if (fx - 0.62).abs() < 0.012 && (0.16..0.84).contains(&fy) { c = [255, 80, 80]; }
+            rgba[(y * N + x) * 4..][..4].copy_from_slice(&[c[0], c[1], c[2], (a * 255.0) as u8]);
+        }
+    }
+    egui::IconData { rgba, width: N as u32, height: N as u32 }
+}
+
+fn style(ctx: &egui::Context) {
+    let mut v = egui::Visuals::dark();
+    v.panel_fill = PANEL;
+    v.selection.bg_fill = ACCENT.linear_multiply(0.45);
+    for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        w.rounding = egui::Rounding::same(6.0);
+    }
+    v.widgets.inactive.weak_bg_fill = Color32::from_gray(40);
+    v.widgets.inactive.bg_stroke = Stroke::NONE;
+    ctx.set_visuals(v);
+    ctx.style_mut(|s| { s.spacing.item_spacing = vec2(8.0, 6.0); s.spacing.button_padding = vec2(10.0, 5.0); });
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Marker { t: f64, name: String }
@@ -77,7 +117,7 @@ impl App {
         let mut a = App {
             player, audio: None, path: None, name: String::new(), analysis: None, spec_tex: None, rx: None, loader: None,
             p: Params::default(), pos: 0.0, level: 0.0, vstart: 0.0, vlen: 10.0, sel: None, anchor: 0.0, follow: true,
-            show_wave: true, show_spec: true, show_roll: true, live_spec: false, semis: 0, cents: 0.0,
+            show_wave: true, show_spec: shot.is_some(), show_roll: shot.is_some(), live_spec: false, semis: 0, cents: 0.0,
             markers: vec![], notes_text: String::new(), tab: Tab::Markers, dirty: false, last_save: Instant::now(),
             status, planner: rustfft::FftPlanner::new(), shot, frame: 0, shot_sent: false,
         };
@@ -586,43 +626,41 @@ impl eframe::App for App {
         self.clamp_view();
 
         // ---- UI ----
-        egui::TopBottomPanel::top("menu").show(ctx, |ui| {
-            egui::menu::bar(ui, |ui| {
-                ui.menu_button("File", |ui| {
-                    if ui.button("Open audio…").clicked() {
-                        ui.close_menu();
-                        if let Some(f) = rfd::FileDialog::new().add_filter("Audio", &["mp3", "wav", "flac", "ogg", "m4a", "aac", "aif", "aiff", "mp4"]).pick_file() { self.save_sidecar(); self.open(f); }
-                    }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(if self.name.is_empty() { "Scribe – drop an audio file to start".into() } else { format!("{} – Scribe", self.name) }));
+        let bar = egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(12.0, 8.0));
+        egui::TopBottomPanel::top("transport").frame(bar).show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                if ui.button("Open").clicked() {
+                    if let Some(f) = rfd::FileDialog::new().add_filter("Audio", &["mp3", "wav", "flac", "ogg", "m4a", "aac", "aif", "aiff", "mp4"]).pick_file() { self.save_sidecar(); self.open(f); }
+                }
+                ui.menu_button("More", |ui| {
                     if ui.button("Load demo tune").clicked() { ui.close_menu(); self.load_demo(); }
                     if ui.button("Save markers & notes").clicked() { ui.close_menu(); self.save_sidecar(); }
-                });
-                ui.menu_button("View", |ui| {
+                    ui.separator();
                     ui.checkbox(&mut self.show_wave, "Waveform");
                     ui.checkbox(&mut self.show_spec, "Spectrum");
                     ui.checkbox(&mut self.show_roll, "Piano roll");
                     ui.checkbox(&mut self.follow, "Follow playhead");
                 });
-                ui.label(egui::RichText::new(if self.name.is_empty() { "No file – File ▸ Open audio… or drop a file here" } else { &self.name }).weak());
-            });
-        });
-
-        egui::TopBottomPanel::top("transport").show(ctx, |ui| {
-            ui.horizontal(|ui| {
+                ui.add_space(8.0);
                 if ui.button("⏮").on_hover_text("Previous marker").clicked() { self.jump_marker(-1); }
-                if ui.button(if self.p.playing { "⏸ Pause" } else { "▶ Play" }).clicked() { self.toggle_play(); }
+                let play = egui::Button::new(egui::RichText::new(if self.p.playing { "⏸" } else { "▶" }).size(16.0).color(Color32::BLACK)).fill(ACCENT).min_size(vec2(44.0, 30.0));
+                if ui.add(play).on_hover_text("Play / pause (Space)").clicked() { self.toggle_play(); }
                 if ui.button("⏹").on_hover_text("Stop").clicked() { self.stop(); }
                 if ui.button("⏭").on_hover_text("Next marker").clicked() { self.jump_marker(1); }
                 ui.label(egui::RichText::new(format!("{} / {}", fmt_time(self.pos), fmt_time(self.dur()))).monospace().size(16.0));
                 ui.separator();
-                if ui.selectable_label(self.p.looping, "🔁 Loop").on_hover_text("Toggle loop (L)").clicked() { self.p.looping = !self.p.looping; self.dirty = true; }
+                if ui.selectable_label(self.p.looping, "Loop").on_hover_text("Toggle loop (L)").clicked() { self.p.looping = !self.p.looping; self.dirty = true; }
                 if ui.add_enabled(self.sel.is_some(), egui::Button::new("Loop selection")).clicked() { if let Some((a, b)) = self.sel { self.set_loop(a, b); } }
                 if ui.button("Whole file").clicked() { self.p.loop_a = 0.0; self.p.loop_b = self.dur(); self.dirty = true; }
                 ui.label(egui::RichText::new(format!("{} – {}", fmt_time(self.p.loop_a), fmt_time(self.p.loop_b))).monospace().weak());
-                ui.separator();
-                if ui.button("➕").on_hover_text("Zoom in").clicked() { self.zoom(0.6, self.vstart + self.vlen / 2.0); }
-                if ui.button("➖").on_hover_text("Zoom out").clicked() { self.zoom(1.6, self.vstart + self.vlen / 2.0); }
-                if ui.button("Fit").clicked() { self.vstart = 0.0; self.vlen = self.dur(); }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Fit").clicked() { self.vstart = 0.0; self.vlen = self.dur(); }
+                    if ui.button("−").on_hover_text("Zoom out").clicked() { self.zoom(1.6, self.vstart + self.vlen / 2.0); }
+                    if ui.button("+").on_hover_text("Zoom in").clicked() { self.zoom(0.6, self.vstart + self.vlen / 2.0); }
+                });
             });
+            ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let mut sp = self.p.speed * 100.0;
                 ui.label("Speed");
@@ -635,13 +673,13 @@ impl eframe::App for App {
                 if ui.small_button("Reset").clicked() { self.semis = 0; self.cents = 0.0; ch = true; }
                 if ch { self.p.pitch = self.semis as f32 + self.cents / 100.0; self.dirty = true; }
                 ui.separator();
-                let (r, _) = ui.allocate_exact_size(vec2(60.0, 10.0), Sense::hover());
-                ui.painter().rect_filled(r, 2.0, Color32::from_gray(40));
-                ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width() * self.level.min(1.0), r.height())), 2.0, if self.level > 0.95 { Color32::RED } else { Color32::from_rgb(80, 200, 120) });
+                let (r, _) = ui.allocate_exact_size(vec2(60.0, 8.0), Sense::hover());
+                ui.painter().rect_filled(r, 4.0, Color32::from_gray(40));
+                ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width() * self.level.min(1.0), r.height())), 4.0, if self.level > 1.0 { Color32::RED } else { Color32::from_rgb(80, 200, 120) });
             });
         });
 
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+        egui::TopBottomPanel::bottom("status").frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(12.0, 5.0))).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label(self.current_info());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -652,7 +690,7 @@ impl eframe::App for App {
             });
         });
 
-        egui::SidePanel::right("side").default_width(300.0).show(ctx, |ui| {
+        egui::SidePanel::right("side").default_width(300.0).frame(egui::Frame::none().fill(PANEL).inner_margin(12.0)).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 for (t, n) in [(Tab::Markers, "Markers"), (Tab::Fx, "FX & EQ"), (Tab::Chords, "Chords"), (Tab::Notes, "Notes")] {
                     if ui.selectable_label(self.tab == t, n).clicked() { self.tab = t; }
@@ -728,9 +766,13 @@ fn main() -> eframe::Result<()> {
     let mut open = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
-        if a == "--screenshot" { shot = it.next().map(PathBuf::from); } else if !a.starts_with("--") { open = Some(PathBuf::from(a)); }
+        if a == "--write-icon" {
+            let i = icon();
+            image::RgbaImage::from_raw(i.width, i.height, i.rgba).unwrap().save(it.next().expect("path")).unwrap();
+            return Ok(());
+        } else if a == "--screenshot" { shot = it.next().map(PathBuf::from); } else if !a.starts_with("--") { open = Some(PathBuf::from(a)); }
     }
-    let mut vb = egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]).with_min_inner_size([900.0, 560.0]).with_title("Tune Scribe");
+    let mut vb = egui::ViewportBuilder::default().with_icon(icon()).with_inner_size([1280.0, 800.0]).with_min_inner_size([900.0, 560.0]).with_title("Scribe");
     let mut opts = eframe::NativeOptions::default();
     if shot.is_some() {
         vb = vb.with_active(false);
@@ -746,9 +788,8 @@ fn main() -> eframe::Result<()> {
     }
     opts.viewport = vb;
     let _ = &mut opts;
-    eframe::run_native("Tune Scribe", opts, Box::new(move |cc| {
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
-        let _ = ACCENT;
+    eframe::run_native("Scribe", opts, Box::new(move |cc| {
+        style(&cc.egui_ctx);
         Ok(Box::new(App::new(shot, open)))
     }))
 }
