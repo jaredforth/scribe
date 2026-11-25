@@ -30,14 +30,10 @@ fn hann(n: usize) -> Vec<f32> {
 fn colormap(v: f32) -> Color32 {
     const S: [(f32, [f32; 3]); 5] = [(0.0, [0., 0., 8.]), (0.25, [60., 10., 110.]), (0.5, [180., 40., 90.]), (0.75, [250., 140., 20.]), (1.0, [252., 250., 160.])];
     let v = v.clamp(0.0, 1.0);
-    for w in S.windows(2) {
-        if v <= w[1].0 {
-            let t = (v - w[0].0) / (w[1].0 - w[0].0);
-            let c = |i: usize| (w[0].1[i] + (w[1].1[i] - w[0].1[i]) * t) as u8;
-            return Color32::from_rgb(c(0), c(1), c(2));
-        }
-    }
-    Color32::WHITE
+    let w = S.windows(2).find(|w| v <= w[1].0).unwrap_or(&S[3..]);
+    let t = (v - w[0].0) / (w[1].0 - w[0].0);
+    let c = |i: usize| (w[0].1[i] + (w[1].1[i] - w[0].1[i]) * t) as u8;
+    Color32::from_rgb(c(0), c(1), c(2))
 }
 
 /// FFT magnitudes of `x[start..start+n]` (zero padded past the end).
@@ -183,4 +179,108 @@ pub fn analyze(au: &Audio) -> Analysis {
         match merged.last_mut() { Some(l) if l.name == c.name => l.end = c.end, _ => merged.push(c) }
     }
     Analysis { spec, notes, chords: merged }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio::demo;
+
+    fn tone(sr: u32, secs: f32, freqs: &[f32]) -> Audio {
+        let x: Vec<f32> = (0..(sr as f32 * secs) as usize)
+            .map(|i| freqs.iter().map(|f| (2.0 * PI * f * i as f32 / sr as f32).sin()).sum::<f32>() * 0.3)
+            .collect();
+        Audio::new(sr, x.clone(), x)
+    }
+    fn chord_names(a: &Analysis) -> Vec<&str> { a.chords.iter().map(|c| c.name.as_str()).collect() }
+
+    #[test]
+    fn note_names() {
+        assert_eq!(note_name(60), "C4");
+        assert_eq!(note_name(69), "A4");
+        assert_eq!(note_name(40), "E2");
+        assert_eq!(note_name(61), "C#4");
+    }
+
+    #[test]
+    fn colormap_runs_dark_to_bright_and_clamps() {
+        assert_eq!(colormap(-5.0), Color32::from_rgb(0, 0, 8));
+        assert_eq!(colormap(0.0), Color32::from_rgb(0, 0, 8));
+        assert_eq!(colormap(1.0), Color32::from_rgb(252, 250, 160));
+        assert_eq!(colormap(9.0), colormap(1.0));
+        let lum = |c: Color32| c.r() as u32 + c.g() as u32 + c.b() as u32;
+        assert!(lum(colormap(0.9)) > lum(colormap(0.3)));
+    }
+
+    #[test]
+    fn hann_window_shape() {
+        let w = hann(8);
+        assert_eq!((w[0], w[4]), (0.0, 1.0));
+        assert!((w[2] - w[6]).abs() < 1e-6);
+    }
+
+    #[test]
+    fn single_note_is_found_with_its_pitch() {
+        let a = analyze(&tone(44100, 3.0, &[220.0])); // A3
+        assert!(a.notes.iter().any(|n| n.midi == 57 && n.end - n.start > 1.0), "{:?}", a.notes.iter().map(|n| n.midi).collect::<Vec<_>>());
+        assert_eq!(a.spec.size[1], SPEC_ROWS);
+    }
+
+    #[test]
+    fn major_and_minor_triads_are_named() {
+        let c = analyze(&tone(44100, 4.0, &[261.63, 329.63, 392.0]));
+        assert_eq!(chord_names(&c), vec!["C"]);
+        let am = analyze(&tone(44100, 4.0, &[220.0, 261.63, 329.63]));
+        assert_eq!(chord_names(&am), vec!["Am"]);
+    }
+
+    #[test]
+    fn silence_has_no_notes_and_one_no_chord_span() {
+        let s = Audio::new(44100, vec![0.0; 44100 * 3], vec![0.0; 44100 * 3]);
+        let a = analyze(&s);
+        assert!(a.notes.is_empty());
+        assert_eq!(chord_names(&a), vec!["N"]);
+        assert_eq!(a.chords[0].end, s.dur());
+    }
+
+    #[test]
+    fn audio_shorter_than_one_window_still_analyses() {
+        let a = analyze(&tone(44100, 0.05, &[220.0]));
+        assert_eq!(a.spec.size[0], 1);
+        assert!(!a.chords.is_empty());
+    }
+
+    #[test]
+    fn low_sample_rate_is_handled() {
+        let a = analyze(&tone(8000, 2.0, &[110.0]));
+        assert!(!a.chords.is_empty());
+    }
+
+    #[test]
+    fn chord_change_is_detected_in_the_demo_tune() {
+        let a = analyze(&demo());
+        let names = chord_names(&a);
+        assert!(names.len() >= 4, "{names:?}");
+        assert!(names.windows(2).all(|w| w[0] != w[1]), "neighbours merged: {names:?}");
+        assert!(a.chords.windows(2).all(|w| w[0].end <= w[1].start + 0.5));
+        assert!(a.notes.windows(2).all(|w| w[0].start <= w[1].start));
+    }
+
+    #[test]
+    fn seventh_and_other_chord_types_are_reachable() {
+        let a = analyze(&tone(44100, 4.0, &[261.63, 329.63, 392.0, 466.16])); // C7
+        assert!(chord_names(&a).iter().any(|n| n.contains('7')), "{:?}", chord_names(&a));
+    }
+
+    #[test]
+    fn short_blip_between_chords_is_absorbed() {
+        // C for 3 s, a ~0.2 s G blip, then C again: the blip must not become its own chord
+        let sr = 44100u32;
+        let mk = |secs: f32, fs: &[f32]| tone(sr, secs, fs).mono;
+        let mut x = mk(3.0, &[261.63, 329.63, 392.0]);
+        x.extend(mk(0.2, &[196.0, 246.94, 293.66]));
+        x.extend(mk(3.0, &[261.63, 329.63, 392.0]));
+        let a = analyze(&Audio::new(sr, x.clone(), x));
+        assert_eq!(chord_names(&a), vec!["C"]);
+    }
 }

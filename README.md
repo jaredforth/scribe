@@ -6,6 +6,10 @@ A desktop tool for transcribing music by ear. Load a recording, slow it down wit
 
 Built in Rust with [egui](https://github.com/emilk/egui).
 
+[![coverage](https://github.com/jaredforth/scribe/actions/workflows/ci.yml/badge.svg)](https://github.com/jaredforth/scribe/actions/workflows/ci.yml)
+
+The badge is the CI run: green means 100% line and function coverage (see [Tests](#tests)). It updates on every push.
+
 ## Modes
 
 Switch at the top right. Scribe starts in **Minimal**.
@@ -21,6 +25,7 @@ The **EQ** panel (5-band EQ, volume, vocal reduction, mono) works in either mode
 - **Practice tools:** speed from 25% to 200% with pitch preserved, pitch shift in semitones and cents, A–B looping, and loop-from-selection.
 - **Markers and notes:** drop named markers, jump between them, loop a section, and keep free-text notes with timestamps. Everything is saved next to the audio file as `<file>.transcribe.json`.
 - **Analysis:** waveform, spectrogram (or live spectrum), a piano roll of detected notes, and estimated chord changes. The spectrogram and piano roll are hidden by default: turn them on under **More**.
+- **Bass focus (B):** plays a bass-only stem of the song, made with [Demucs](https://github.com/adefossez/demucs). The first time you turn it on for a file, Scribe runs `uvx demucs` (needs [uv](https://docs.astral.sh/uv/); the first run downloads Python packages and a model, so allow a few minutes) and saves the stem next to the audio as `<file>.bass.wav`. After that it loads instantly. Not available for the demo tune.
 - **Sound shaping:** 5-band EQ, vocal reduction, mono, and a soft limiter to avoid clipping. Click a piano key to hear the pitch.
 
 Chord and note detection are estimates, so check them against your ears.
@@ -37,6 +42,15 @@ cargo run --release -- song.mp3  # open a file directly
 ```
 
 On Linux you may need ALSA development headers (`libasound2-dev`).
+
+## Tests
+
+```sh
+cargo test --release
+cargo llvm-cov --release --ignore-filename-regex 'shell\.rs|ui_tests\.rs' --fail-under-lines 100 --fail-under-functions 100
+```
+
+The UI is tested headlessly: the whole egui frame runs against a stand-in for the OS, driven by synthetic clicks and key presses (`src/ui_tests.rs`). The one file excluded from coverage is `src/shell.rs`, the glue that opens the window, the audio device and the file dialog; it needs a display, a sound card and a person. It only wires up things that are tested through stand-ins. If `cargo` and `rustc` come from Homebrew, set `LLVM_COV` and `LLVM_PROFDATA` to Homebrew's `llvm-cov` and `llvm-profdata`.
 
 ## Package (macOS)
 

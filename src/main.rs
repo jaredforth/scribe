@@ -1,5 +1,7 @@
 mod analysis;
 mod audio;
+mod bass;
+mod shell;
 
 use analysis::{note_name, Analysis, MIDI_HI, MIDI_LO, SPEC_FMAX, SPEC_FMIN};
 use audio::{Audio, Params, Player, PEAK_BLOCK, SCOPE};
@@ -73,7 +75,7 @@ enum Act {
     Loop, SetLoopA, SetLoopB, LoopSel, LoopWhole, LoopSection, AddMarker, DelMarker,
     ZoomIn, ZoomOut, Fit, PanLeft, PanRight,
     SpeedUp, SpeedDown, SpeedReset, PitchUp, PitchDown, CentsUp, CentsDown, PitchReset,
-    VolUp, VolDown, VocalCut, Mono, EqFlat,
+    VolUp, VolDown, VocalCut, Mono, BassFocus, EqFlat,
     Open, Demo, Save, Timestamp, Help,
     ToggleMode, ToggleEq, ToggleFollow, ToggleWave, ToggleSpec, ToggleRoll, TogglePitch, LiveSpec,
     TabMarkers, TabNotes, TabEq, TabChords,
@@ -127,6 +129,7 @@ static KEYS: &[Entry] = &[
     e(Act::VolDown, CM, Key::ArrowDown, "Volume down", "Sound"),
     e(Act::VocalCut, N, Key::C, "Reduce centre (vocals)", "Sound"),
     e(Act::Mono, N, Key::N, "Mono", "Sound"),
+    e(Act::BassFocus, N, Key::B, "Bass focus (isolate bass)", "Sound"),
     e(Act::EqFlat, SH, Key::E, "Flatten EQ", "Sound"),
     e(Act::ToggleEq, N, Key::E, "Show / hide EQ panel", "Panels"),
     e(Act::TabMarkers, N, Key::Num1, "Markers tab", "Panels"),
@@ -232,12 +235,16 @@ enum Tab { Markers, Eq, Chords, Notes }
 
 struct App {
     player: Player,
+    picker: fn() -> Option<PathBuf>,
+    separate: fn(PathBuf) -> Result<Audio, String>,
     audio: Option<Arc<Audio>>,
     path: Option<PathBuf>,
     name: String,
     analysis: Option<Analysis>,
     spec_tex: Option<egui::TextureHandle>,
     rx: Option<mpsc::Receiver<Analysis>>,
+    bass_rx: Option<mpsc::Receiver<Result<Audio, String>>>,
+    bass_started: bool,
     loader: Option<mpsc::Receiver<Result<Audio, String>>>,
     p: Params,
     pos: f64,
@@ -271,17 +278,24 @@ struct App {
     shot_sent: bool,
 }
 
+/// Everything the app needs from the operating system, so tests can substitute it.
+struct Os {
+    player: Player,
+    pick: fn() -> Option<PathBuf>,
+    separate: fn(PathBuf) -> Result<Audio, String>,
+}
+
 fn fmt_time(t: f64) -> String {
     let t = t.max(0.0);
     format!("{}:{:05.2}", (t / 60.0) as u32, t % 60.0)
 }
 
 impl App {
-    fn new(shot: Option<PathBuf>, open: Option<PathBuf>) -> Self {
-        let player = Player::new();
+    fn new(os: Os, shot: Option<PathBuf>, open: Option<PathBuf>) -> Self {
+        let Os { player, pick: picker, separate } = os;
         let status = player.status.clone();
         let mut a = App {
-            player, audio: None, path: None, name: String::new(), analysis: None, spec_tex: None, rx: None, loader: None,
+            player, picker, separate, audio: None, path: None, name: String::new(), analysis: None, spec_tex: None, rx: None, bass_rx: None, bass_started: false, loader: None,
             p: Params::default(), pos: 0.0, level: 0.0, vstart: 0.0, vlen: 10.0, sel: None, anchor: 0.0, follow: true,
             show_wave: true, show_spec: true, show_roll: true, show_tuning: true, show_eq: false, show_help: false, keys: sorted_keys(), mode: if shot.is_some() { Mode::Assisted } else { Mode::Minimal }, live_spec: false, semis: 0, cents: 0.0,
             markers: vec![], notes_text: String::new(), tab: Tab::Markers, dirty: false, last_save: Instant::now(),
@@ -333,6 +347,8 @@ impl App {
         let a2 = au.clone();
         std::thread::spawn(move || { let _ = tx.send(analysis::analyze(&a2)); });
         self.rx = Some(rx);
+        self.bass_rx = None;
+        self.bass_started = false;
         self.audio = Some(au);
         self.status = "Analysing notes and chords…".into();
     }
@@ -424,15 +440,13 @@ impl App {
             if resp.dragged() && (t - self.anchor).abs() > 0.02 { self.sel = Some((self.anchor.min(t), self.anchor.max(t))); }
             if resp.clicked() { self.sel = None; self.seek(t); }
         }
-        if resp.hovered() {
+        if let Some(h) = resp.hover_pos().filter(|_| resp.hovered()) {
             let (sc, zoomd, shift) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.modifiers.shift));
-            if let Some(h) = resp.hover_pos() {
-                let tf = self.t_of(h.x, r);
-                if zoomd != 1.0 { self.zoom(1.0 / zoomd as f64, tf); }
-                else if sc.y != 0.0 && !shift { self.zoom((-sc.y as f64 * 0.005).exp(), tf); }
-                let pan = if shift { sc.y } else { sc.x };
-                if pan != 0.0 { self.vstart -= pan as f64 / r.width() as f64 * self.vlen; self.clamp_view(); }
-            }
+            let tf = self.t_of(h.x, r);
+            if zoomd != 1.0 { self.zoom(1.0 / zoomd as f64, tf); }
+            else if sc.y != 0.0 && !shift { self.zoom((-sc.y as f64 * 0.005).exp(), tf); }
+            let pan = if shift { sc.y } else { sc.x };
+            if pan != 0.0 { self.vstart -= pan as f64 / r.width() as f64 * self.vlen; self.clamp_view(); }
         }
         let tclick = resp.hover_pos().map(|h| self.t_of(h.x, r));
         resp.clone().context_menu(|ui| {
@@ -651,7 +665,7 @@ impl App {
 
     // ---------- actions (shared by buttons and keyboard shortcuts) ----------
     fn open_dialog(&mut self) {
-        if let Some(f) = rfd::FileDialog::new().add_filter("Audio", &["mp3", "wav", "flac", "ogg", "m4a", "aac", "aif", "aiff", "mp4"]).pick_file() {
+        if let Some(f) = (self.picker)() {
             self.save_sidecar();
             self.open(f);
         }
@@ -725,6 +739,7 @@ impl App {
             VolDown => self.p.volume = (self.p.volume - 0.05).max(0.0),
             VocalCut => self.p.vocal_cut = !self.p.vocal_cut,
             Mono => self.p.mono = !self.p.mono,
+            BassFocus => self.p.bass_focus = !self.p.bass_focus,
             EqFlat => self.p.eq = [0.0; 5],
             Open => self.open_dialog(),
             Demo => self.load_demo(),
@@ -796,6 +811,8 @@ impl App {
         caption(ui, "Output");
         ui.add(egui::Slider::new(&mut self.p.volume, 0.0..=1.5).text(format!("Volume ({}/{})", keytext(ui.ctx(), Act::VolDown), keytext(ui.ctx(), Act::VolUp))));
         ui.checkbox(&mut self.p.vocal_cut, format!("Reduce centre (vocals)   {}", keytext(ui.ctx(), Act::VocalCut)));
+        let wait = if self.bass_rx.is_some() { " (separating…)" } else { "" };
+        ui.checkbox(&mut self.p.bass_focus, format!("Bass focus{wait}   {}", keytext(ui.ctx(), Act::BassFocus)));
         ui.checkbox(&mut self.p.mono, format!("Mono   {}", keytext(ui.ctx(), Act::Mono)));
     }
 
@@ -830,11 +847,11 @@ impl App {
     }
 }
 
-impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        let _ = frame;
+impl App {
+    /// One frame of the whole UI (called from `shell.rs`; tests call it with a headless context).
+    fn frame_ui(&mut self, ctx: &egui::Context) {
         self.frame += 1;
-        if self.shot.is_some() { ctx.request_repaint(); } else if self.p.playing || self.loader.is_some() || self.rx.is_some() { ctx.request_repaint(); } else { ctx.request_repaint_after(std::time::Duration::from_millis(100)); }
+        if self.shot.is_some() { ctx.request_repaint(); } else if self.p.playing || self.loader.is_some() || self.rx.is_some() || self.bass_rx.is_some() { ctx.request_repaint(); } else { ctx.request_repaint_after(std::time::Duration::from_millis(100)); }
 
         // pull state from the audio thread
         {
@@ -863,6 +880,28 @@ impl eframe::App for App {
                 self.analysis = Some(a);
                 self.rx = None;
                 self.status = "Ready".into();
+            }
+        }
+        if self.p.bass_focus && !self.bass_started {
+            match self.path.clone() {
+                Some(path) => {
+                    self.bass_started = true;
+                    let (tx, rx) = mpsc::channel();
+                    let separate = self.separate;
+                    std::thread::spawn(move || { let _ = tx.send(separate(path)); });
+                    self.bass_rx = Some(rx);
+                    self.status = "Separating bass with Demucs (first run downloads the model; can take minutes)…".into();
+                }
+                None => { self.p.bass_focus = false; self.status = "Bass focus needs a file on disk".into(); }
+            }
+        }
+        if let Some(rx) = &self.bass_rx {
+            if let Ok(r) = rx.try_recv() {
+                self.bass_rx = None;
+                match r {
+                    Ok(b) => { self.player.set_bass(Arc::new(b)); self.status = "Bass stem ready".into(); }
+                    Err(e) => { self.status = format!("Bass separation failed: {e}"); self.p.bass_focus = false; self.bass_started = false; }
+                }
             }
         }
         if let Some(f) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone())) { self.open(f); }
@@ -1049,43 +1088,33 @@ impl eframe::App for App {
             }
         }
     }
-
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) { self.save_sidecar(); }
 }
 
-fn main() -> eframe::Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut shot = None;
-    let mut open = None;
+/// What the command line asks for.
+#[derive(Debug, PartialEq)]
+enum Cli { WriteIcon(PathBuf), Run { shot: Option<PathBuf>, open: Option<PathBuf> } }
+
+fn parse_args(args: &[String]) -> Cli {
+    let (mut shot, mut open) = (None, None);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if a == "--write-icon" {
-            let i = icon();
-            image::RgbaImage::from_raw(i.width, i.height, i.rgba).unwrap().save(it.next().expect("path")).unwrap();
-            return Ok(());
+            if let Some(p) = it.next() { return Cli::WriteIcon(PathBuf::from(p)); }
         } else if a == "--screenshot" { shot = it.next().map(PathBuf::from); } else if !a.starts_with("--") { open = Some(PathBuf::from(a)); }
     }
-    let mut vb = egui::ViewportBuilder::default().with_icon(icon()).with_inner_size([1280.0, 800.0]).with_min_inner_size([900.0, 560.0]).with_title("Scribe");
-    let mut opts = eframe::NativeOptions::default();
-    if shot.is_some() {
-        vb = vb.with_active(false);
-        #[cfg(target_os = "windows")]
-        { vb = vb.with_window_level(egui::WindowLevel::AlwaysOnBottom); }
-        #[cfg(target_os = "macos")]
-        {
-            opts.event_loop_builder = Some(Box::new(|b| {
-                use winit::platform::macos::EventLoopBuilderExtMacOS;
-                b.with_activate_ignoring_other_apps(false);
-            }));
-        }
-    }
-    opts.viewport = vb;
-    let _ = &mut opts;
-    eframe::run_native("Scribe", opts, Box::new(move |cc| {
-        style(&cc.egui_ctx);
-        Ok(Box::new(App::new(shot, open)))
-    }))
+    Cli::Run { shot, open }
 }
+
+fn write_icon(path: &std::path::Path) {
+    let i = icon();
+    image::RgbaImage::from_raw(i.width, i.height, i.rgba).unwrap().save(path).unwrap();
+}
+
+#[cfg(not(test))]
+fn main() -> eframe::Result<()> { shell::run() }
+
+#[cfg(test)]
+mod ui_tests;
 
 #[cfg(test)]
 mod tests {

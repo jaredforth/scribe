@@ -1,11 +1,11 @@
 //! Decoding, synthetic demo, and the real-time engine:
 //! WSOLA time-stretch + resampling (speed and pitch independent), EQ.
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::collections::VecDeque;
 use std::f32::consts::PI;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+#[derive(Debug)]
 pub struct Audio {
     pub sr: u32,
     pub ch: [Vec<f32>; 2],
@@ -39,9 +39,11 @@ impl Audio {
     }
 }
 
-pub fn decode(path: &Path) -> Result<Audio, String> {
-    use symphonia::core::{audio::SampleBuffer, codecs::DecoderOptions, errors::Error, formats::FormatOptions, io::MediaSourceStream, meta::MetadataOptions, probe::Hint};
-    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+pub fn decode(path: &Path) -> Result<Audio, String> { decode_inner(path).map_err(|e| e.to_string()) }
+
+fn decode_inner(path: &Path) -> Result<Audio, Box<dyn std::error::Error>> {
+    use symphonia::core::{audio::SampleBuffer, codecs::DecoderOptions, formats::FormatOptions, io::MediaSourceStream, meta::MetadataOptions, probe::Hint};
+    let file = std::fs::File::open(path)?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
     if let Some(e) = path.extension().and_then(|e| e.to_str()) {
@@ -54,9 +56,7 @@ pub fn decode(path: &Path) -> Result<Audio, String> {
     let track = format.default_track().ok_or("No audio track")?;
     let id = track.id;
     let mut sr = track.codec_params.sample_rate.unwrap_or(44100);
-    let mut dec = symphonia::default::get_codecs()
-        .make(&track.codec_params, &DecoderOptions::default())
-        .map_err(|e| e.to_string())?;
+    let mut dec = symphonia::default::get_codecs().make(&track.codec_params, &DecoderOptions::default())?;
     let (mut l, mut r) = (Vec::new(), Vec::new());
     loop {
         let pkt = match format.next_packet() {
@@ -78,8 +78,7 @@ pub fn decode(path: &Path) -> Result<Audio, String> {
                     r.push(if n > 1 { f[1] } else { f[0] });
                 }
             }
-            Err(Error::DecodeError(_)) => continue,
-            Err(_) => break,
+            Err(_) => continue, // a bad packet is skipped; the loop ends when the packets run out
         }
     }
     if l.is_empty() {
@@ -102,11 +101,8 @@ pub fn demo() -> Audio {
         let f = 440.0 * 2f32.powf((midi - 69) as f32 / 12.0);
         let s0 = (start * sr as f32) as usize;
         let n = (len * sr as f32) as usize;
-        for i in 0..n {
+        for i in 0..n.min(total.saturating_sub(s0)) {
             let k = s0 + i;
-            if k >= total {
-                break;
-            }
             let t = i as f32 / sr as f32;
             let env = (1.0 - (-t * 200.0).exp()) * (-t * 2.5).exp();
             let ph = 2.0 * PI * f * t;
@@ -146,16 +142,19 @@ pub struct Params {
     pub eq: [f32; 5],
     pub vocal_cut: bool,
     pub mono: bool,
+    /// play the bass-focused copy (see `bass.rs`) when it is ready
+    pub bass_focus: bool,
 }
 impl Default for Params {
     fn default() -> Self {
-        Params { playing: false, speed: 1.0, pitch: 0.0, looping: false, loop_a: 0.0, loop_b: 0.0, volume: 0.8, eq: [0.0; 5], vocal_cut: false, mono: false }
+        Params { playing: false, speed: 1.0, pitch: 0.0, looping: false, loop_a: 0.0, loop_b: 0.0, volume: 0.8, eq: [0.0; 5], vocal_cut: false, mono: false, bass_focus: false }
     }
 }
 
 pub const SCOPE: usize = 4096;
 pub struct Shared {
     pub audio: Option<Arc<Audio>>,
+    pub bass: Option<Arc<Audio>>,
     pub gen: u64,
     pub p: Params,
     pub pos: f64,
@@ -168,70 +167,33 @@ pub struct Shared {
 
 pub struct Player {
     pub shared: Arc<Mutex<Shared>>,
-    _stream: Option<cpal::Stream>,
+    _stream: Option<Box<dyn std::any::Any>>,
     pub status: String,
 }
 
 impl Player {
-    pub fn new() -> Self {
+    /// `start` opens the output device (see `shell.rs`); tests pass a stub.
+    pub fn with_stream(start: fn(Arc<Mutex<Shared>>) -> Result<Box<dyn std::any::Any>, String>) -> Self {
         let shared = Arc::new(Mutex::new(Shared {
-            audio: None, gen: 0, p: Params::default(), pos: 0.0, seek: None, level: 0.0,
+            audio: None, bass: None, gen: 0, p: Params::default(), pos: 0.0, seek: None, level: 0.0,
             scope: vec![0.0; SCOPE], scope_i: 0, tone: (0.0, 0.0),
         }));
-        match start_stream(shared.clone()) {
+        match start(shared.clone()) {
             Ok(s) => Player { shared, _stream: Some(s), status: String::new() },
             Err(e) => Player { shared, _stream: None, status: format!("No audio output: {e}") },
         }
     }
+    pub fn set_bass(&self, a: Arc<Audio>) {
+        self.shared.lock().unwrap().bass = Some(a);
+    }
     pub fn set_audio(&self, a: Arc<Audio>) {
         let mut s = self.shared.lock().unwrap();
         s.audio = Some(a);
+        s.bass = None;
         s.gen += 1;
         s.pos = 0.0;
         s.p.playing = false;
     }
-}
-
-fn start_stream(shared: Arc<Mutex<Shared>>) -> Result<cpal::Stream, String> {
-    let host = cpal::default_host();
-    let dev = host.default_output_device().ok_or("no output device")?;
-    let cfg = dev.default_output_config().map_err(|e| e.to_string())?;
-    let sr = cfg.sample_rate().0 as f32;
-    let nch = cfg.channels() as usize;
-    let fmt = cfg.sample_format();
-    let cfg: cpal::StreamConfig = cfg.into();
-    let stream = match fmt {
-        cpal::SampleFormat::F32 => build::<f32>(&dev, &cfg, shared, sr, nch),
-        cpal::SampleFormat::I16 => build::<i16>(&dev, &cfg, shared, sr, nch),
-        cpal::SampleFormat::U16 => build::<u16>(&dev, &cfg, shared, sr, nch),
-        _ => Err("unsupported sample format".to_string()),
-    }?;
-    stream.play().map_err(|e| e.to_string())?;
-    Ok(stream)
-}
-
-fn build<T: cpal::SizedSample + cpal::FromSample<f32>>(dev: &cpal::Device, cfg: &cpal::StreamConfig, shared: Arc<Mutex<Shared>>, sr: f32, nch: usize) -> Result<cpal::Stream, String> {
-    let mut eng = Engine::new(sr);
-    let mut buf: Vec<[f32; 2]> = Vec::new();
-    dev.build_output_stream(
-        cfg,
-        move |data: &mut [T], _| {
-            let frames = data.len() / nch;
-            buf.clear();
-            buf.resize(frames, [0.0; 2]);
-            if let Ok(mut s) = shared.lock() {
-                eng.render(&mut s, &mut buf);
-            }
-            for (i, f) in data.chunks_mut(nch).enumerate() {
-                for (c, o) in f.iter_mut().enumerate() {
-                    *o = T::from_sample(buf[i][c.min(1)]);
-                }
-            }
-        },
-        |e| eprintln!("audio error: {e}"),
-        None,
-    )
-    .map_err(|e| e.to_string())
 }
 
 const HOP: usize = 1024;
@@ -256,7 +218,7 @@ impl Biquad {
     }
 }
 
-struct Engine {
+pub(crate) struct Engine {
     sr_out: f32,
     gen: u64,
     a: f64,
@@ -276,7 +238,7 @@ fn at(au: &Audio, i: isize) -> [f32; 2] {
 }
 
 impl Engine {
-    fn new(sr: f32) -> Self {
+    pub(crate) fn new(sr: f32) -> Self {
         Engine {
             sr_out: sr, gen: 0, a: 0.0, last: None, ola: vec![[0.0; 2]; HOP], q: VecDeque::new(), frac: 0.0,
             win: (0..N).map(|i| 0.5 - 0.5 * (2.0 * PI * i as f32 / N as f32).cos()).collect(),
@@ -335,7 +297,7 @@ impl Engine {
         true
     }
 
-    fn render(&mut self, s: &mut Shared, out: &mut [[f32; 2]]) {
+    pub(crate) fn render(&mut self, s: &mut Shared, out: &mut [[f32; 2]]) {
         if s.gen != self.gen { self.gen = s.gen; self.reset(0.0); }
         if let Some(t) = s.seek.take() {
             let sr = s.audio.as_ref().map(|a| a.sr as f64).unwrap_or(44100.0);
@@ -352,7 +314,7 @@ impl Engine {
                 }
             }
         }
-        let audio = s.audio.clone();
+        let audio = if s.p.bass_focus { s.bass.clone().or_else(|| s.audio.clone()) } else { s.audio.clone() };
         let p = s.p.clone();
         let pitch_ratio = 2f64.powf(p.pitch as f64 / 12.0);
         let rate = (p.speed as f64 / pitch_ratio).clamp(0.1, 4.0);
@@ -409,5 +371,316 @@ impl Engine {
                 s.pos = (pos / sr).max(0.0);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SR: u32 = 44100;
+
+    fn ramp(n: usize, f: f32) -> Vec<f32> { (0..n).map(|i| (2.0 * PI * f * i as f32 / SR as f32).sin() * 0.5).collect() }
+    fn dir(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("scribe-audio-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+    /// 16-bit PCM WAV bytes; `ch` interleaved channels from `frames`.
+    fn wav(ch: u16, frames: &[i16]) -> Vec<u8> {
+        let n = (frames.len() * 2) as u32;
+        let mut b = Vec::new();
+        b.extend(b"RIFF"); b.extend((36 + n).to_le_bytes()); b.extend(b"WAVEfmt ");
+        b.extend(16u32.to_le_bytes()); b.extend(1u16.to_le_bytes()); b.extend(ch.to_le_bytes());
+        b.extend(22050u32.to_le_bytes()); b.extend((22050 * 2 * ch as u32).to_le_bytes()); b.extend((2 * ch).to_le_bytes()); b.extend(16u16.to_le_bytes());
+        b.extend(b"data"); b.extend(n.to_le_bytes());
+        for s in frames { b.extend(s.to_le_bytes()); }
+        b
+    }
+    fn player() -> Player { Player::with_stream(|_| Ok(Box::new(()))) }
+    fn load(p: &Player, a: Audio) {
+        p.set_audio(Arc::new(a));
+        p.shared.lock().unwrap().p.playing = true;
+    }
+    fn render(e: &mut Engine, p: &Player, n: usize) -> Vec<[f32; 2]> {
+        let mut out = vec![[0.0; 2]; n];
+        e.render(&mut p.shared.lock().unwrap(), &mut out);
+        out
+    }
+    fn tune(n: usize) -> Audio { Audio::new(SR, ramp(n, 220.0), ramp(n, 330.0)) }
+
+    #[test]
+    fn audio_new_derives_mono_and_peaks() {
+        let a = Audio::new(SR, vec![1.0, 1.0, -1.0, 0.0], vec![0.0, 1.0, -1.0, 0.0]);
+        assert_eq!(a.mono, vec![0.5, 1.0, -1.0, 0.0]);
+        assert_eq!(a.len(), 4);
+        assert_eq!(a.peaks, vec![(-1.0, 1.0)]);
+        assert!((a.dur() - 4.0 / SR as f64).abs() < 1e-12);
+    }
+
+    #[test]
+    fn soft_limit_is_linear_then_saturates_below_one() {
+        assert_eq!(soft_limit(0.5), 0.5);
+        assert_eq!(soft_limit(-0.8), -0.8);
+        let (a, b) = (soft_limit(1.5), soft_limit(100.0));
+        assert!(a > 0.8 && a < b && b <= 1.0);
+        assert_eq!(soft_limit(-100.0), -b);
+    }
+
+    #[test]
+    fn biquad_flat_is_transparent_and_boost_boosts() {
+        let rms = |g: f32| {
+            let mut q = Biquad::peaking(1000.0, g, 44100.0);
+            let y: Vec<f32> = (0..4410).map(|i| q.run((2.0 * PI * 1000.0 * i as f32 / 44100.0).sin())).collect();
+            (y[2000..].iter().map(|v| v * v).sum::<f32>() / 2410.0).sqrt()
+        };
+        assert!((rms(0.0) - 0.7071).abs() < 0.01);
+        assert!(rms(12.0) > 1.8 * rms(0.0));
+        assert!(rms(-12.0) < 0.6 * rms(0.0));
+    }
+
+    #[test]
+    fn decodes_mono_and_stereo_wav() {
+        let d = dir("dec");
+        std::fs::write(d.join("m.wav"), wav(1, &[0, 16384, -16384, 0])).unwrap();
+        let m = decode(&d.join("m.wav")).unwrap();
+        assert_eq!((m.sr, m.len()), (22050, 4));
+        assert_eq!(m.ch[0], m.ch[1]);
+        assert!((m.ch[0][1] - 0.5).abs() < 1e-3);
+        std::fs::write(d.join("noext"), wav(2, &[16384, -16384, 0, 0])).unwrap();
+        let s = decode(&d.join("noext")).unwrap();
+        assert_eq!(s.len(), 2);
+        assert!(s.ch[0][0] > 0.4 && s.ch[1][0] < -0.4);
+    }
+
+    #[test]
+    fn decode_reports_bad_input() {
+        let d = dir("bad");
+        assert!(decode(&d.join("missing.wav")).is_err());
+        std::fs::write(d.join("junk.mp3"), vec![7u8; 4096]).unwrap();
+        assert!(decode(&d.join("junk.mp3")).unwrap_err().starts_with("Unsupported file"));
+        std::fs::write(d.join("empty.wav"), wav(1, &[])).unwrap();
+        assert_eq!(decode(&d.join("empty.wav")).unwrap_err(), "No audio could be decoded");
+    }
+
+    #[test]
+    fn demo_is_a_normalised_stereo_tune() {
+        let a = demo();
+        assert!(a.dur() > 15.0);
+        let peak = a.ch[0].iter().chain(&a.ch[1]).fold(0f32, |m, v| m.max(v.abs()));
+        assert!((peak - 0.8).abs() < 1e-3);
+        assert_ne!(a.ch[0], a.ch[1]);
+    }
+
+    #[test]
+    fn player_reports_a_missing_output_device() {
+        let p = Player::with_stream(|_| Err("no device".into()));
+        assert_eq!(p.status, "No audio output: no device");
+        assert!(player().status.is_empty());
+    }
+
+    #[test]
+    fn set_audio_resets_playback_and_drops_the_old_bass() {
+        let p = player();
+        load(&p, tune(1000));
+        p.set_bass(Arc::new(tune(1000)));
+        p.shared.lock().unwrap().pos = 5.0;
+        p.set_audio(Arc::new(tune(10)));
+        let s = p.shared.lock().unwrap();
+        assert!(s.bass.is_none() && !s.p.playing && s.pos == 0.0 && s.gen == 2);
+    }
+
+    #[test]
+    fn paused_engine_is_silent() {
+        let p = player();
+        p.set_audio(Arc::new(tune(5000)));
+        let mut e = Engine::new(44100.0);
+        assert!(render(&mut e, &p, 256).iter().all(|f| *f == [0.0; 2]));
+        let none = Player::with_stream(|_| Ok(Box::new(())));
+        none.shared.lock().unwrap().p.playing = true;
+        assert!(render(&mut Engine::new(44100.0), &none, 64).iter().all(|f| *f == [0.0; 2]));
+    }
+
+    #[test]
+    fn normal_speed_plays_the_source() {
+        let p = player();
+        let a = tune(8192);
+        let want: Vec<f32> = a.ch[0][..512].to_vec();
+        load(&p, a);
+        p.shared.lock().unwrap().p.volume = 1.0;
+        let out = render(&mut Engine::new(44100.0), &p, 512);
+        for (o, w) in out.iter().zip(&want).skip(2) { assert!((o[0] - w).abs() < 1e-3, "{} vs {}", o[0], w); }
+        assert!(p.shared.lock().unwrap().pos > 0.0);
+        assert!(p.shared.lock().unwrap().level > 0.0);
+    }
+
+    #[test]
+    fn slow_speed_stretches_and_fast_speed_shortens() {
+        let pos_after = |speed: f32| {
+            let p = player();
+            load(&p, tune(SR as usize * 3));
+            p.shared.lock().unwrap().p.speed = speed;
+            let mut e = Engine::new(44100.0);
+            let mut peak = 0f32;
+            for _ in 0..40 { for f in render(&mut e, &p, 512) { peak = peak.max(f[0].abs()); } }
+            assert!(peak > 0.05, "no sound at speed {speed}");
+            let pos = p.shared.lock().unwrap().pos;
+            pos
+        };
+        assert!(pos_after(0.25) > 0.0); // seam search near the start of the file
+        let (slow, fast) = (pos_after(0.5), pos_after(2.0));
+        assert!(slow < 0.8 * fast, "slow {slow} fast {fast}");
+        assert!(slow > 0.0);
+    }
+
+    #[test]
+    fn pitch_shift_changes_the_read_rate_not_the_tempo() {
+        let p = player();
+        load(&p, tune(SR as usize * 2));
+        p.shared.lock().unwrap().p.pitch = 12.0;
+        let mut e = Engine::new(44100.0);
+        for _ in 0..40 { render(&mut e, &p, 512); }
+        let pos = p.shared.lock().unwrap().pos;
+        assert!((pos - 20480.0 / 44100.0).abs() < 0.1, "{pos}");
+    }
+
+    #[test]
+    fn engine_stops_at_the_end() {
+        let p = player();
+        load(&p, tune(3000));
+        let mut e = Engine::new(44100.0);
+        for _ in 0..8 { render(&mut e, &p, 1024); }
+        let s = p.shared.lock().unwrap();
+        assert!(!s.p.playing);
+        assert!((s.pos - 3000.0 / 44100.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn loop_wraps_back_to_the_start_marker() {
+        for speed in [1.0, 0.7] {
+            let p = player();
+            load(&p, tune(SR as usize * 4));
+            {
+                let mut s = p.shared.lock().unwrap();
+                s.p.looping = true; s.p.loop_a = 0.5; s.p.loop_b = 0.6; s.p.speed = speed;
+            }
+            let mut e = Engine::new(44100.0);
+            for _ in 0..200 { render(&mut e, &p, 512); }
+            let s = p.shared.lock().unwrap();
+            assert!(s.p.playing && s.pos < 0.7, "speed {speed}: pos {}", s.pos);
+        }
+    }
+
+    #[test]
+    fn seek_and_generation_change_reposition_and_reset() {
+        let p = player();
+        load(&p, tune(SR as usize * 2));
+        let mut e = Engine::new(44100.0);
+        render(&mut e, &p, 512);
+        p.shared.lock().unwrap().seek = Some(1.0);
+        render(&mut e, &p, 512);
+        let pos = p.shared.lock().unwrap().pos;
+        assert!(pos >= 1.0 && pos < 1.1, "{pos}");
+        p.shared.lock().unwrap().gen += 1; // new file
+        render(&mut e, &p, 512);
+        assert!(p.shared.lock().unwrap().pos < 0.1);
+        // seek with no audio loaded falls back to 44.1 kHz
+        let empty = player();
+        empty.shared.lock().unwrap().seek = Some(1.0);
+        render(&mut Engine::new(44100.0), &empty, 8);
+        assert_eq!(empty.shared.lock().unwrap().pos, 1.0);
+    }
+
+    #[test]
+    fn vocal_cut_removes_the_centre_and_mono_sums_the_sides() {
+        let centre = Audio::new(SR, ramp(4096, 220.0), ramp(4096, 220.0));
+        let p = player();
+        load(&p, centre);
+        p.shared.lock().unwrap().p.vocal_cut = true;
+        assert!(render(&mut Engine::new(44100.0), &p, 512).iter().all(|f| f[0].abs() < 1e-6));
+        let side = Audio::new(SR, ramp(4096, 220.0), vec![0.0; 4096]);
+        let p = player();
+        load(&p, side);
+        p.shared.lock().unwrap().p.mono = true;
+        let out = render(&mut Engine::new(44100.0), &p, 512);
+        assert!(out.iter().all(|f| f[0] == f[1]) && out.iter().any(|f| f[0].abs() > 0.05));
+    }
+
+    #[test]
+    fn eq_gain_changes_the_level_and_keeps_filter_state_when_retuned() {
+        let level = |db: f32| {
+            let p = player();
+            load(&p, Audio::new(SR, ramp(SR as usize, 1000.0), ramp(SR as usize, 1000.0)));
+            p.shared.lock().unwrap().p.volume = 0.3;
+            p.shared.lock().unwrap().p.eq = [0.0, 0.0, db, 0.0, 0.0];
+            let mut e = Engine::new(44100.0);
+            render(&mut e, &p, 2048);
+            p.shared.lock().unwrap().p.eq = [0.0, 0.0, db + 1.0, 0.0, 0.0]; // retune mid-stream
+            render(&mut e, &p, 2048).iter().fold(0f32, |m, f| m.max(f[0].abs()))
+        };
+        assert!(level(10.0) > 2.0 * level(-10.0));
+    }
+
+    #[test]
+    fn click_tone_sounds_and_decays() {
+        let p = player();
+        p.set_audio(Arc::new(tune(100)));
+        p.shared.lock().unwrap().tone = (440.0, 0.05);
+        let mut e = Engine::new(44100.0);
+        let out = render(&mut e, &p, 4096);
+        assert!(out.iter().any(|f| f[0].abs() > 0.05));
+        assert!(p.shared.lock().unwrap().tone.1 < 0.0);
+        assert!(render(&mut e, &p, 64).iter().all(|f| f[0].abs() < 1e-6));
+    }
+
+    #[test]
+    fn bass_focus_plays_the_bass_copy_once_it_exists() {
+        let p = player();
+        load(&p, Audio::new(SR, vec![0.5; 8192], vec![0.5; 8192]));
+        {
+            let mut s = p.shared.lock().unwrap();
+            s.p.volume = 1.0;
+            s.p.bass_focus = true;
+        }
+        let before = render(&mut Engine::new(44100.0), &p, 64);
+        assert!((before[10][0] - 0.5).abs() < 1e-3, "falls back to the mix while the stem is missing");
+        p.set_bass(Arc::new(Audio::new(SR, vec![0.1; 8192], vec![0.1; 8192])));
+        p.shared.lock().unwrap().gen += 1;
+        let after = render(&mut Engine::new(44100.0), &p, 64);
+        assert!((after[10][0] - 0.1).abs() < 1e-3);
+    }
+
+    fn fixture(name: &str) -> std::path::PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name) }
+
+    #[test]
+    fn decodes_mp3_and_skips_other_tracks_in_multitrack_files() {
+        let m = decode(&fixture("tone.mp3")).unwrap();
+        assert!(m.dur() > 0.3 && m.sr == 44100);
+        let t = decode(&fixture("two_tracks.m4a")).unwrap();
+        assert!(t.dur() > 0.2 && t.dur() < 0.45, "second track must not be appended: {}", t.dur());
+    }
+
+    #[test]
+    fn corrupt_frames_are_skipped_and_a_dead_stream_stops_cleanly() {
+        let d = dir("corrupt");
+        let mut b = std::fs::read(fixture("tone.mp3")).unwrap();
+        for i in (400..b.len() - 200).step_by(7) { b[i] ^= 0xA5; }
+        std::fs::write(d.join("c.mp3"), &b).unwrap();
+        // whatever survives decodes or the whole file is rejected; it must not panic or hang
+        let _ = decode(&d.join("c.mp3"));
+        let mut t = std::fs::read(fixture("tone.mp3")).unwrap();
+        t.truncate(1500);
+        std::fs::write(d.join("t.mp3"), &t).unwrap();
+        assert!(decode(&d.join("t.mp3")).unwrap().len() > 0);
+    }
+
+    #[test]
+    fn a_codec_that_cannot_be_decoded_is_an_error() {
+        let d = dir("codec");
+        let mut b = wav(1, &[1, 2, 3, 4]);
+        b[20] = 0x77; b[21] = 0x77; // unknown format tag
+        std::fs::write(d.join("x.wav"), b).unwrap();
+        assert!(decode(&d.join("x.wav")).is_err());
     }
 }
