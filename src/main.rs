@@ -130,8 +130,8 @@ static KEYS: &[Entry] = &[
     e(Act::BassFocus, N, Key::B, "Bass focus (isolate bass)", "Sound"),
     e(Act::EqFlat, SH, Key::E, "Flatten EQ", "Sound"),
     e(Act::TabMarkers, N, Key::Num1, "Markers tab", "Panels"),
-    e(Act::TabNotes, N, Key::Num2, "Notes tab", "Panels"),
-    e(Act::TabEq, N, Key::Num3, "EQ tab", "Panels"),
+    e(Act::TabEq, N, Key::Num2, "EQ tab", "Panels"),
+    e(Act::TabNotes, N, Key::Num3, "Notes tab", "Panels"),
     e(Act::Timestamp, CM, Key::T, "Insert timestamp in notes", "Panels"),
     e(Act::ToggleWave, N, Key::W, "Waveform", "View"),
     e(Act::ToggleRoll, N, Key::P, "Piano roll", "View"),
@@ -167,7 +167,7 @@ fn shown(_ctx: &egui::Context, k: &Entry) -> String {
         Key::ArrowLeft => "←", Key::ArrowRight => "→", Key::ArrowUp => "↑", Key::ArrowDown => "↓",
         Key::Escape => "Esc", Key::Backspace => "⌫", Key::OpenBracket => "[", Key::CloseBracket => "]",
         Key::Equals => "=", Key::Minus => "-", Key::Comma => ",", Key::Period => ".", Key::Questionmark => "?",
-        Key::Num0 => "0", Key::Num1 => "1", Key::Num2 => "2", Key::Num3 => "3", Key::Num4 => "4",
+        Key::Num0 => "0", Key::Num1 => "1", Key::Num2 => "2", Key::Num3 => "3",
         other => other.name(),
     };
     t
