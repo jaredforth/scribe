@@ -1,0 +1,19 @@
+# The README badge is this workflow's status: green means every line and function outside
+# src/shell.rs (window, audio device, file dialog) is covered by a test.
+name: coverage
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  coverage:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - name: Tests with 100% line and function coverage
+        run: cargo llvm-cov --release --ignore-filename-regex 'shell\.rs|ui_tests\.rs' --fail-under-lines 100 --fail-under-functions 100
