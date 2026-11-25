@@ -13,7 +13,7 @@ Switch at the top right. Scribe starts in **Minimal**.
 - **Minimal:** just the waveform, markers, notes, looping and speed.
 - **Assisted:** adds the spectrogram, piano roll, chord and note readout, pitch shift and a live spectrum.
 
-The **FX & EQ** panel (EQ, reverb, echo, vocal reduction) works in either mode and is hidden until you turn it on under **More**. Its settings stay active while the panel is hidden.
+The **EQ** panel (5-band EQ, volume, vocal reduction, mono) works in either mode and is hidden until you turn it on under **More**. Its settings stay active while the panel is hidden.
 
 ## Features
 
@@ -21,7 +21,7 @@ The **FX & EQ** panel (EQ, reverb, echo, vocal reduction) works in either mode a
 - **Practice tools:** speed from 25% to 200% with pitch preserved, pitch shift in semitones and cents, A–B looping, and loop-from-selection.
 - **Markers and notes:** drop named markers, jump between them, loop a section, and keep free-text notes with timestamps. Everything is saved next to the audio file as `<file>.transcribe.json`.
 - **Analysis:** waveform, spectrogram (or live spectrum), a piano roll of detected notes, and estimated chord changes. The spectrogram and piano roll are hidden by default: turn them on under **More**.
-- **Sound shaping:** 5-band EQ, reverb, echo, vocal reduction, mono, and a soft limiter to avoid clipping. Click a piano key to hear the pitch.
+- **Sound shaping:** 5-band EQ, vocal reduction, mono, and a soft limiter to avoid clipping. Click a piano key to hear the pitch.
 
 Chord and note detection are estimates, so check them against your ears.
 
