@@ -222,7 +222,7 @@ mod tests {
     #[test]
     fn single_note_is_found_with_its_pitch() {
         let a = analyze(&tone(44100, 3.0, &[220.0])); // A3
-        assert!(a.notes.iter().any(|n| n.midi == 57 && n.end - n.start > 1.0), "{:?}", a.notes.iter().map(|n| n.midi).collect::<Vec<_>>());
+        assert!(a.notes.iter().any(|n| n.midi == 57 && n.end - n.start > 1.0), "A3 not found among {} notes", a.notes.len());
         assert_eq!(a.spec.size[1], SPEC_ROWS);
     }
 

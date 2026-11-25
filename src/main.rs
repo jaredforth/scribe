@@ -1129,6 +1129,7 @@ mod tests {
         assert_eq!(marker_section(&three, 25.0, 100.0), (20.0, 30.0));
         assert_eq!(marker_section(&three, 30.0, 100.0), (20.0, 30.0));
         assert_eq!(marker_section(&[m(10.0)], 12.0, 100.0), (10.0, 100.0));
+        assert_eq!(marker_section(&[m(10.0)], 5.0, 100.0), (0.0, 10.0));
         assert_eq!(marker_section(&[], 5.0, 100.0), (0.0, 100.0));
     }
 
