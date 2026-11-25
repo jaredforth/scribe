@@ -288,7 +288,7 @@ impl App {
 
     fn overlays(&self, ui: &egui::Ui, r: Rect, clip: Rect) {
         let p = ui.painter_at(clip);
-        if self.p.looping || self.p.loop_b < self.dur() - 0.01 || self.p.loop_a > 0.01 {
+        if self.p.looping {
             let (xa, xb) = (self.x_of(self.p.loop_a, r), self.x_of(self.p.loop_b, r));
             let c = if self.p.looping { Color32::from_rgba_unmultiplied(80, 200, 120, 40) } else { Color32::from_rgba_unmultiplied(160, 160, 160, 18) };
             p.rect_filled(Rect::from_x_y_ranges(xa..=xb, r.y_range()), 0.0, c);
@@ -664,7 +664,7 @@ impl eframe::App for App {
                 if ui.selectable_label(self.p.looping, "Loop").on_hover_text("Toggle loop (L)").clicked() { self.p.looping = !self.p.looping; self.dirty = true; }
                 if ui.add_enabled(self.sel.is_some(), egui::Button::new("Loop selection")).clicked() { if let Some((a, b)) = self.sel { self.set_loop(a, b); } }
                 if ui.button("Whole file").clicked() { self.p.loop_a = 0.0; self.p.loop_b = self.dur(); self.dirty = true; }
-                ui.label(egui::RichText::new(format!("{} – {}", fmt_time(self.p.loop_a), fmt_time(self.p.loop_b))).monospace().weak());
+                if self.p.looping { ui.label(egui::RichText::new(format!("{} – {}", fmt_time(self.p.loop_a), fmt_time(self.p.loop_b))).monospace().weak()); }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.menu_button("?", |ui| {
                         ui.label(egui::RichText::new("Keyboard shortcuts").strong());
