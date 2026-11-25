@@ -104,7 +104,7 @@ static KEYS: &[Entry] = &[
     e(Act::SetLoopB, N, Key::O, "Set loop end at playhead", "Loop & markers"),
     e(Act::LoopSel, SH, Key::L, "Loop the selection", "Loop & markers"),
     e(Act::LoopWhole, AL, Key::L, "Loop the whole file", "Loop & markers"),
-    e(Act::LoopSection, SH, Key::M, "Loop the section between markers", "Loop & markers"),
+    e(Act::LoopSection, SH, Key::M, "Loop the section between markers (again to end the loop)", "Loop & markers"),
     e(Act::AddMarker, N, Key::M, "Add marker at playhead", "Loop & markers"),
     e(Act::DelMarker, N, Key::Backspace, "Delete nearest marker", "Loop & markers"),
     e(Act::ZoomIn, N, Key::Equals, "Zoom in", "View"),
@@ -696,6 +696,7 @@ impl App {
             SetLoopB if d > 0.0 => { self.p.loop_b = pos; if self.p.loop_a >= pos { self.p.loop_a = 0.0; } self.p.looping = true; self.dirty = true; }
             LoopSel => if let Some((x, y)) = self.sel { self.set_loop(x, y) },
             LoopWhole => { self.p.loop_a = 0.0; self.p.loop_b = d; self.dirty = true; }
+            LoopSection if self.p.looping => { self.p.looping = false; self.dirty = true; }
             LoopSection if d > 0.0 => {
                 let (start, end) = marker_section(&self.markers, pos, d);
                 self.set_loop(start, end);
