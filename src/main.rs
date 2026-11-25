@@ -340,11 +340,12 @@ impl App {
     fn sidecar_path(&self) -> Option<PathBuf> {
         self.path.as_ref().map(|p| { let mut s = p.clone().into_os_string(); s.push(".transcribe.json"); PathBuf::from(s) })
     }
+    /// A loop is saved only while it is active; once cleared it is not persisted (or restored).
     fn save_sidecar(&mut self) {
         self.dirty = false;
         self.last_save = Instant::now();
         if let (Some(sp), Some(_)) = (self.sidecar_path(), &self.audio) {
-            let sc = Sidecar { markers: self.markers.clone(), notes: self.notes_text.clone(), loop_a: self.p.loop_a, loop_b: self.p.loop_b, looping: self.p.looping, speed: self.p.speed, pitch: self.p.pitch };
+            let sc = Sidecar { markers: self.markers.clone(), notes: self.notes_text.clone(), loop_a: if self.p.looping { self.p.loop_a } else { 0.0 }, loop_b: if self.p.looping { self.p.loop_b } else { 0.0 }, looping: self.p.looping, speed: self.p.speed, pitch: self.p.pitch };
             if let Ok(j) = serde_json::to_string_pretty(&sc) { let _ = std::fs::write(sp, j); }
         }
     }
@@ -352,7 +353,7 @@ impl App {
         if let Some(sp) = self.sidecar_path() {
             if let Some(sc) = std::fs::read_to_string(sp).ok().and_then(|s| serde_json::from_str::<Sidecar>(&s).ok()) {
                 self.markers = sc.markers; self.notes_text = sc.notes;
-                if sc.loop_b > sc.loop_a { self.p.loop_a = sc.loop_a; self.p.loop_b = sc.loop_b; self.p.looping = sc.looping; }
+                if sc.looping && sc.loop_b > sc.loop_a { self.p.loop_a = sc.loop_a; self.p.loop_b = sc.loop_b; self.p.looping = sc.looping; }
                 self.p.speed = if sc.speed > 0.0 { sc.speed } else { 1.0 };
                 self.p.pitch = sc.pitch;
                 self.semis = sc.pitch.round() as i32;
