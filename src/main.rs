@@ -285,7 +285,7 @@ impl App {
         let mut a = App {
             player, picker, separate, audio: None, path: None, name: String::new(), analysis: None, rx: None, bass_rx: None, bass_started: false, loader: None,
             p: Params::default(), pos: 0.0, level: 0.0, vstart: 0.0, vlen: 10.0, sel: None, anchor: 0.0, follow: true,
-            show_wave: true, show_roll: shot.is_some(), show_tuning: true, show_eq: false, show_help: false, keys: sorted_keys(), semis: 0, cents: 0.0,
+            show_wave: true, show_roll: shot.is_some(), show_tuning: false, show_eq: false, show_help: false, keys: sorted_keys(), semis: 0, cents: 0.0,
             markers: vec![], notes_text: String::new(), tab: Tab::Markers, dirty: false, last_save: Instant::now(),
             status, shot, frame: 0, shot_sent: false,
         };

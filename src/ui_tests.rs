@@ -176,6 +176,7 @@ fn start_state_and_status_from_a_missing_audio_device() {
     let a = App::new(o, None, None);
     assert_eq!(a.dur(), 0.0);
     assert!(!a.show_roll, "the piano roll starts hidden");
+    assert!(!a.show_tuning, "the pitch and level row starts hidden");
     assert_eq!(a.status, "No audio output: none");
 }
 

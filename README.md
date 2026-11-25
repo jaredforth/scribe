@@ -15,7 +15,7 @@ The **EQ** panel (5-band EQ, volume, vocal reduction, mono) is hidden until you 
 ## Features
 
 - **Playback:** MP3, WAV, FLAC, OGG, M4A/AAC, AIFF and MP4 audio. Drag a file onto the window or use **Open**.
-- **Practice tools:** speed from 25% to 200% with pitch preserved, pitch shift in semitones and cents, A–B looping, and loop-from-selection.
+- **Practice tools:** speed from 25% to 200% with pitch preserved, pitch shift in semitones and cents (the pitch and level row is hidden until you turn it on under **More**), A–B looping, and loop-from-selection.
 - **Markers and notes:** drop named markers, jump between them, loop a section, and keep free-text notes with timestamps. Everything is saved next to the audio file as `<file>.transcribe.json`.
 - **Analysis:** waveform, a piano roll of detected notes, and a chord and note readout at the playhead. The piano roll is hidden by default: turn it on under **More**.
 - **Bass focus (B):** plays a bass-only stem of the song, made with [Demucs](https://github.com/adefossez/demucs). The first time you turn it on for a file, Scribe runs `uvx demucs` (needs [uv](https://docs.astral.sh/uv/); the first run downloads Python packages and a model, so allow a few minutes) and saves the stem next to the audio as `<file>.bass.wav`. After that it loads instantly. Not available for the demo tune.
