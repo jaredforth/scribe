@@ -16,4 +16,4 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@cargo-llvm-cov
       - name: Tests with 100% line and function coverage
-        run: cargo llvm-cov --release --ignore-filename-regex 'shell\.rs|ui_tests\.rs' --fail-under-lines 100 --fail-under-functions 100
+        run: cargo llvm-cov --release --ignore-filename-regex 'shell\.rs|ui_tests\.rs' --fail-under-lines 100 --fail-under-functions 100 --show-missing-lines
