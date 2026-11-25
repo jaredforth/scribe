@@ -705,7 +705,8 @@ fn style_applies_the_palette() {
     let ctx = egui::Context::default();
     style(&ctx);
     assert_eq!(ctx.style().visuals.panel_fill, PANEL);
-    assert_eq!(ctx.style().spacing.interact_size.y, 28.0);
+    assert_eq!(ctx.style().spacing.interact_size.y, 34.0);
+    assert_eq!(ctx.style().spacing.button_padding, vec2(14.0, 8.0));
     assert_eq!(ctx.style().spacing.menu_margin, egui::Margin::same(8.0));
 }
 

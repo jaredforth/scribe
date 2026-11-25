@@ -53,12 +53,12 @@ fn style(ctx: &egui::Context) {
     ctx.set_visuals(v);
     ctx.style_mut(|s| {
         use egui::TextStyle::*;
-        s.spacing.item_spacing = vec2(8.0, 6.0);
-        s.spacing.button_padding = vec2(12.0, 6.0);
-        s.spacing.interact_size.y = 28.0;
+        s.spacing.item_spacing = vec2(8.0, 8.0);
+        s.spacing.button_padding = vec2(14.0, 8.0);
+        s.spacing.interact_size.y = 34.0;
         s.spacing.slider_width = 130.0;
         s.spacing.menu_margin = egui::Margin::same(8.0); // room above the first and below the last menu item
-        for (t, sz) in [(Body, 13.0), (Button, 13.0), (Small, 10.5), (Heading, 13.0), (Monospace, 13.0)] {
+        for (t, sz) in [(Body, 13.0), (Button, 14.0), (Small, 10.5), (Heading, 13.0), (Monospace, 13.0)] {
             if let Some(f) = s.text_styles.get_mut(&t) { f.size = sz; }
         }
     });
@@ -832,6 +832,7 @@ impl App {
         let bar = egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(16.0, 12.0));
         egui::TopBottomPanel::top("transport").frame(bar).show(ctx, |ui| {
             ui.horizontal(|ui| {
+                ui.set_min_height(48.0); // the round play button is the tallest item; fixing the row height centres everything before it too
                 if ui.add(kb(ctx, "Open", Act::Open)).on_hover_text(tip(ctx, "Open audio", Act::Open)).clicked() { self.open_dialog(); }
                 ui.menu_button("More", |ui| {
                     if ui.add(egui::Button::new("Load demo tune").shortcut_text(keytext(ctx, Act::Demo))).clicked() { ui.close_menu(); self.load_demo(); }
@@ -847,7 +848,7 @@ impl App {
                 });
                 ui.add_space(12.0);
                 if ui.add(kb(ctx, "⏮", Act::PrevMarker)).on_hover_text(tip(ctx, "Previous marker", Act::PrevMarker)).clicked() { self.jump_marker(-1); }
-                let play = egui::Button::new(egui::RichText::new(if self.p.playing { "⏸" } else { "▶" }).size(16.0).color(Color32::BLACK)).fill(ACCENT).rounding(20.0).min_size(vec2(40.0, 40.0)).shortcut_text(keytext(ctx, Act::PlayPause));
+                let play = egui::Button::new(egui::RichText::new(if self.p.playing { "⏸" } else { "▶" }).size(16.0).color(Color32::BLACK)).fill(ACCENT).rounding(20.0).min_size(vec2(48.0, 48.0)).shortcut_text(keytext(ctx, Act::PlayPause));
                 if ui.add(play).on_hover_text(tip(ctx, "Play / pause", Act::PlayPause)).clicked() { self.toggle_play(); }
                 if ui.add(kb(ctx, "⏹", Act::Stop)).on_hover_text(tip(ctx, "Stop", Act::Stop)).clicked() { self.stop(); }
                 if ui.add(kb(ctx, "⏭", Act::NextMarker)).on_hover_text(tip(ctx, "Next marker", Act::NextMarker)).clicked() { self.jump_marker(1); }
@@ -859,13 +860,6 @@ impl App {
                 if ui.add_enabled(self.sel.is_some(), kb(ctx, "Loop selection", Act::LoopSel)).on_hover_text(tip(ctx, "Loop the selection", Act::LoopSel)).clicked() { self.run(Act::LoopSel); }
                 if ui.add(kb(ctx, "Whole file", Act::LoopWhole)).on_hover_text(tip(ctx, "Loop the whole file", Act::LoopWhole)).clicked() { self.run(Act::LoopWhole); }
                 if self.p.looping { ui.label(egui::RichText::new(format!("{} – {}", fmt_time(self.p.loop_a), fmt_time(self.p.loop_b))).monospace().color(MUTED)); }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(kb(ctx, "?", Act::Help)).on_hover_text(tip(ctx, "Keyboard shortcuts", Act::Help)).clicked() { self.show_help = !self.show_help; }
-                    ui.add_space(8.0);
-                    if ui.add(kb(ctx, "Fit", Act::Fit)).on_hover_text(tip(ctx, "Fit whole file", Act::Fit)).clicked() { self.run(Act::Fit); }
-                    if ui.add(kb(ctx, "−", Act::ZoomOut)).on_hover_text(tip(ctx, "Zoom out", Act::ZoomOut)).clicked() { self.run(Act::ZoomOut); }
-                    if ui.add(kb(ctx, "+", Act::ZoomIn)).on_hover_text(tip(ctx, "Zoom in", Act::ZoomIn)).clicked() { self.run(Act::ZoomIn); }
-                });
             });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -886,6 +880,13 @@ impl App {
                     ui.painter().rect_filled(r, 3.0, BORDER);
                     ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width() * self.level.min(1.0), r.height())), 3.0, if self.level > 1.0 { Color32::RED } else { ACCENT });
                 }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(kb(ctx, "?", Act::Help)).on_hover_text(tip(ctx, "Keyboard shortcuts", Act::Help)).clicked() { self.show_help = !self.show_help; }
+                    ui.add_space(8.0);
+                    if ui.add(kb(ctx, "Fit", Act::Fit)).on_hover_text(tip(ctx, "Fit whole file", Act::Fit)).clicked() { self.run(Act::Fit); }
+                    if ui.add(kb(ctx, "−", Act::ZoomOut)).on_hover_text(tip(ctx, "Zoom out", Act::ZoomOut)).clicked() { self.run(Act::ZoomOut); }
+                    if ui.add(kb(ctx, "+", Act::ZoomIn)).on_hover_text(tip(ctx, "Zoom in", Act::ZoomIn)).clicked() { self.run(Act::ZoomIn); }
+                });
             });
         });
 
