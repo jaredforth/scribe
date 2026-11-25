@@ -13,6 +13,32 @@ const GUTTER: f32 = 52.0;
 const ACCENT: Color32 = Color32::from_rgb(90, 170, 255);
 const PANEL: Color32 = Color32::from_rgb(24, 26, 31);
 
+/// App icon: dark rounded tile, waveform bars, playhead.
+fn icon() -> egui::IconData {
+    const N: usize = 256;
+    let bars = [0.25f32, 0.5, 0.8, 0.55, 0.95, 0.4, 0.65, 0.3];
+    let mut rgba = vec![0u8; N * N * 4];
+    for y in 0..N {
+        for x in 0..N {
+            let (fx, fy) = (x as f32 / N as f32, y as f32 / N as f32);
+            let (dx, dy) = ((fx - 0.5).abs() - 0.5 + 0.18, (fy - 0.5).abs() - 0.5 + 0.18);
+            let d = (dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - 0.18) * N as f32;
+            let a = (0.5 - d).clamp(0.0, 1.0);
+            if a == 0.0 { continue; }
+            let g = 20.0 + 22.0 * fy;
+            let mut c = [g as u8, (g + 4.0) as u8, (g + 14.0) as u8];
+            let i = ((fx - 0.14) / 0.72 * bars.len() as f32).floor();
+            if (0.0..bars.len() as f32).contains(&i) {
+                let local = ((fx - 0.14) / 0.72 * bars.len() as f32).fract();
+                if (0.2..0.8).contains(&local) && (fy - 0.5).abs() < bars[i as usize] * 0.32 { c = [90, 170, 255]; }
+            }
+            if (fx - 0.62).abs() < 0.012 && (0.16..0.84).contains(&fy) { c = [255, 80, 80]; }
+            rgba[(y * N + x) * 4..][..4].copy_from_slice(&[c[0], c[1], c[2], (a * 255.0) as u8]);
+        }
+    }
+    egui::IconData { rgba, width: N as u32, height: N as u32 }
+}
+
 fn style(ctx: &egui::Context) {
     let mut v = egui::Visuals::dark();
     v.panel_fill = PANEL;
@@ -600,7 +626,7 @@ impl eframe::App for App {
         self.clamp_view();
 
         // ---- UI ----
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(if self.name.is_empty() { "Tune Scribe – drop an audio file to start".into() } else { format!("{} – Tune Scribe", self.name) }));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(if self.name.is_empty() { "Scribe – drop an audio file to start".into() } else { format!("{} – Scribe", self.name) }));
         let bar = egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(12.0, 8.0));
         egui::TopBottomPanel::top("transport").frame(bar).show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -742,7 +768,7 @@ fn main() -> eframe::Result<()> {
     while let Some(a) = it.next() {
         if a == "--screenshot" { shot = it.next().map(PathBuf::from); } else if !a.starts_with("--") { open = Some(PathBuf::from(a)); }
     }
-    let mut vb = egui::ViewportBuilder::default().with_inner_size([1280.0, 800.0]).with_min_inner_size([900.0, 560.0]).with_title("Tune Scribe");
+    let mut vb = egui::ViewportBuilder::default().with_icon(icon()).with_inner_size([1280.0, 800.0]).with_min_inner_size([900.0, 560.0]).with_title("Scribe");
     let mut opts = eframe::NativeOptions::default();
     if shot.is_some() {
         vb = vb.with_active(false);
@@ -758,7 +784,7 @@ fn main() -> eframe::Result<()> {
     }
     opts.viewport = vb;
     let _ = &mut opts;
-    eframe::run_native("Tune Scribe", opts, Box::new(move |cc| {
+    eframe::run_native("Scribe", opts, Box::new(move |cc| {
         style(&cc.egui_ctx);
         Ok(Box::new(App::new(shot, open)))
     }))
