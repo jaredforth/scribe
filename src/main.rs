@@ -436,11 +436,11 @@ impl App {
         let tclick = resp.hover_pos().map(|h| self.t_of(h.x, r));
         resp.clone().context_menu(|ui| {
             if let Some(t) = tclick {
-                if ui.button("Add marker here").clicked() { self.add_marker(t.clamp(0.0, self.dur())); ui.close_menu(); }
+                if ui.add(egui::Button::new("Add marker here").shortcut_text(keytext(ui.ctx(), Act::AddMarker))).clicked() { self.add_marker(t.clamp(0.0, self.dur())); ui.close_menu(); }
                 if ui.button("Play from here").clicked() { self.seek(t); self.player.shared.lock().unwrap().p.playing = true; ui.close_menu(); }
             }
             if let Some((a, b)) = self.sel {
-                if ui.button("Loop selection").clicked() { self.set_loop(a, b); ui.close_menu(); }
+                if ui.add(egui::Button::new("Loop selection").shortcut_text(keytext(ui.ctx(), Act::LoopSel))).clicked() { self.set_loop(a, b); ui.close_menu(); }
             }
         });
         resp
@@ -867,13 +867,13 @@ impl App {
             ui.horizontal(|ui| {
                 let mut sp = self.p.speed * 100.0;
                 caption(ui, "Speed");
-                if ui.add(egui::Slider::new(&mut sp, 25.0..=200.0).suffix("%").integer()).changed() { self.p.speed = sp / 100.0; self.dirty = true; }
+                if ui.add(egui::Slider::new(&mut sp, 25.0..=200.0).suffix("%").integer()).on_hover_text(format!("Speed  ({} / {})", keytext(ctx, Act::SpeedUp), keytext(ctx, Act::SpeedDown))).changed() { self.p.speed = sp / 100.0; self.dirty = true; }
                 if ui.small_button("Reset").on_hover_text(tip(ctx, "Reset speed", Act::SpeedReset)).clicked() { self.run(Act::SpeedReset); }
                 if self.show_tuning {
                     ui.add_space(12.0);
                     caption(ui, "Pitch");
-                    let mut ch = ui.add(egui::Slider::new(&mut self.semis, -12..=12).suffix(" st")).changed();
-                    ch |= ui.add(egui::Slider::new(&mut self.cents, -50.0..=50.0).suffix(" ¢").integer()).changed();
+                    let mut ch = ui.add(egui::Slider::new(&mut self.semis, -12..=12).suffix(" st")).on_hover_text(format!("Pitch  ({} / {})", keytext(ctx, Act::PitchUp), keytext(ctx, Act::PitchDown))).changed();
+                    ch |= ui.add(egui::Slider::new(&mut self.cents, -50.0..=50.0).suffix(" ¢").integer()).on_hover_text(format!("Fine pitch  ({} / {})", keytext(ctx, Act::CentsUp), keytext(ctx, Act::CentsDown))).changed();
                     if ui.small_button("Reset").on_hover_text(tip(ctx, "Reset pitch", Act::PitchReset)).clicked() { self.semis = 0; self.cents = 0.0; ch = true; }
                     if ch { self.apply_pitch(); }
                     ui.add_space(12.0);
@@ -951,7 +951,7 @@ impl App {
                     });
                     ui.add_space(8.0);
                     caption(ui, "Mouse");
-                    ui.label(egui::RichText::new("Click: seek · Drag: select · Scroll / pinch: zoom · Shift+scroll: pan · Right-click: marker, play from here, loop selection").size(11.0).color(MUTED));
+                    ui.label(egui::RichText::new("Click: seek · Drag: select · Scroll / pinch: zoom · Shift+scroll: pan · Right-click: marker, play from here, loop selection · Esc: close this window").size(11.0).color(MUTED));
                 });
             });
             self.show_help = open;
