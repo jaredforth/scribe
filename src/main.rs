@@ -162,8 +162,8 @@ fn shown(_ctx: &egui::Context, k: &Entry) -> String {
     let mac = cfg!(target_os = "macos");
     let mut t = String::new();
     if k.mods.command { t += if mac { "⌘" } else { "Ctrl+" }; }
-    if k.mods.alt { t += if mac { "⌥" } else { "Alt+" }; }
-    if k.mods.shift { t += if mac { "⇧" } else { "Shift+" }; }
+    if k.mods.alt { t += if mac { "Opt+" } else { "Alt+" }; } // ⌥ and ⇧ are missing from egui's default fonts and draw as boxes
+    if k.mods.shift { t += "Shift+"; }
     t += match k.key {
         Key::ArrowLeft => "←", Key::ArrowRight => "→", Key::ArrowUp => "↑", Key::ArrowDown => "↓",
         Key::Escape => "Esc", Key::Backspace => "⌫", Key::OpenBracket => "[", Key::CloseBracket => "]",
@@ -172,6 +172,10 @@ fn shown(_ctx: &egui::Context, k: &Entry) -> String {
         other => other.name(),
     };
     t
+}
+/// A button that shows its keyboard shortcut on its face.
+fn kb(ctx: &egui::Context, label: &str, a: Act) -> egui::Button<'static> {
+    egui::Button::new(label.to_string()).shortcut_text(keytext(ctx, a))
 }
 fn tip(ctx: &egui::Context, text: &str, a: Act) -> String { format!("{text}  ({})", keytext(ctx, a)) }
 
@@ -733,7 +737,7 @@ impl App {
                 });
             }
         });
-        if ui.button("Flat").on_hover_text(tip(ui.ctx(), "Flatten EQ", Act::EqFlat)).clicked() { self.p.eq = [0.0; 5]; }
+        if ui.add(kb(ui.ctx(), "Flat", Act::EqFlat)).on_hover_text(tip(ui.ctx(), "Flatten EQ", Act::EqFlat)).clicked() { self.p.eq = [0.0; 5]; }
         ui.separator();
         caption(ui, "Output");
         ui.add(egui::Slider::new(&mut self.p.volume, 0.0..=1.5).text(format!("Volume ({}/{})", keytext(ui.ctx(), Act::VolDown), keytext(ui.ctx(), Act::VolUp))));
@@ -828,7 +832,7 @@ impl App {
         let bar = egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(16.0, 12.0));
         egui::TopBottomPanel::top("transport").frame(bar).show(ctx, |ui| {
             ui.horizontal(|ui| {
-                if ui.button("Open").on_hover_text(tip(ctx, "Open audio", Act::Open)).clicked() { self.open_dialog(); }
+                if ui.add(kb(ctx, "Open", Act::Open)).on_hover_text(tip(ctx, "Open audio", Act::Open)).clicked() { self.open_dialog(); }
                 ui.menu_button("More", |ui| {
                     if ui.add(egui::Button::new("Load demo tune").shortcut_text(keytext(ctx, Act::Demo))).clicked() { ui.close_menu(); self.load_demo(); }
                     if ui.add(egui::Button::new("Save markers & notes").shortcut_text(keytext(ctx, Act::Save))).clicked() { ui.close_menu(); self.save_sidecar(); }
@@ -842,25 +846,25 @@ impl App {
                     ui.checkbox(&mut self.show_roll, lbl("Piano roll", Act::ToggleRoll));
                 });
                 ui.add_space(12.0);
-                if ui.button("⏮").on_hover_text(tip(ctx, "Previous marker", Act::PrevMarker)).clicked() { self.jump_marker(-1); }
-                let play = egui::Button::new(egui::RichText::new(if self.p.playing { "⏸" } else { "▶" }).size(16.0).color(Color32::BLACK)).fill(ACCENT).rounding(20.0).min_size(vec2(40.0, 40.0));
+                if ui.add(kb(ctx, "⏮", Act::PrevMarker)).on_hover_text(tip(ctx, "Previous marker", Act::PrevMarker)).clicked() { self.jump_marker(-1); }
+                let play = egui::Button::new(egui::RichText::new(if self.p.playing { "⏸" } else { "▶" }).size(16.0).color(Color32::BLACK)).fill(ACCENT).rounding(20.0).min_size(vec2(40.0, 40.0)).shortcut_text(keytext(ctx, Act::PlayPause));
                 if ui.add(play).on_hover_text(tip(ctx, "Play / pause", Act::PlayPause)).clicked() { self.toggle_play(); }
-                if ui.button("⏹").on_hover_text(tip(ctx, "Stop", Act::Stop)).clicked() { self.stop(); }
-                if ui.button("⏭").on_hover_text(tip(ctx, "Next marker", Act::NextMarker)).clicked() { self.jump_marker(1); }
+                if ui.add(kb(ctx, "⏹", Act::Stop)).on_hover_text(tip(ctx, "Stop", Act::Stop)).clicked() { self.stop(); }
+                if ui.add(kb(ctx, "⏭", Act::NextMarker)).on_hover_text(tip(ctx, "Next marker", Act::NextMarker)).clicked() { self.jump_marker(1); }
                 ui.add_space(8.0);
                 ui.label(egui::RichText::new(fmt_time(self.pos)).monospace().size(24.0));
                 ui.label(egui::RichText::new(format!("/ {}", fmt_time(self.dur()))).monospace().size(14.0).color(MUTED));
                 ui.add_space(8.0);
-                if ui.selectable_label(self.p.looping, "Loop").on_hover_text(tip(ctx, "Loop on / off", Act::Loop)).clicked() { self.run(Act::Loop); }
-                if ui.add_enabled(self.sel.is_some(), egui::Button::new("Loop selection")).on_hover_text(tip(ctx, "Loop the selection", Act::LoopSel)).clicked() { self.run(Act::LoopSel); }
-                if ui.button("Whole file").on_hover_text(tip(ctx, "Loop the whole file", Act::LoopWhole)).clicked() { self.run(Act::LoopWhole); }
+                if ui.add(kb(ctx, "Loop", Act::Loop).selected(self.p.looping)).on_hover_text(tip(ctx, "Loop on / off", Act::Loop)).clicked() { self.run(Act::Loop); }
+                if ui.add_enabled(self.sel.is_some(), kb(ctx, "Loop selection", Act::LoopSel)).on_hover_text(tip(ctx, "Loop the selection", Act::LoopSel)).clicked() { self.run(Act::LoopSel); }
+                if ui.add(kb(ctx, "Whole file", Act::LoopWhole)).on_hover_text(tip(ctx, "Loop the whole file", Act::LoopWhole)).clicked() { self.run(Act::LoopWhole); }
                 if self.p.looping { ui.label(egui::RichText::new(format!("{} – {}", fmt_time(self.p.loop_a), fmt_time(self.p.loop_b))).monospace().color(MUTED)); }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("?").on_hover_text(tip(ctx, "Keyboard shortcuts", Act::Help)).clicked() { self.show_help = !self.show_help; }
+                    if ui.add(kb(ctx, "?", Act::Help)).on_hover_text(tip(ctx, "Keyboard shortcuts", Act::Help)).clicked() { self.show_help = !self.show_help; }
                     ui.add_space(8.0);
-                    if ui.button("Fit").on_hover_text(tip(ctx, "Fit whole file", Act::Fit)).clicked() { self.run(Act::Fit); }
-                    if ui.button("−").on_hover_text(tip(ctx, "Zoom out", Act::ZoomOut)).clicked() { self.run(Act::ZoomOut); }
-                    if ui.button("+").on_hover_text(tip(ctx, "Zoom in", Act::ZoomIn)).clicked() { self.run(Act::ZoomIn); }
+                    if ui.add(kb(ctx, "Fit", Act::Fit)).on_hover_text(tip(ctx, "Fit whole file", Act::Fit)).clicked() { self.run(Act::Fit); }
+                    if ui.add(kb(ctx, "−", Act::ZoomOut)).on_hover_text(tip(ctx, "Zoom out", Act::ZoomOut)).clicked() { self.run(Act::ZoomOut); }
+                    if ui.add(kb(ctx, "+", Act::ZoomIn)).on_hover_text(tip(ctx, "Zoom in", Act::ZoomIn)).clicked() { self.run(Act::ZoomIn); }
                 });
             });
             ui.add_space(6.0);
@@ -868,13 +872,13 @@ impl App {
                 let mut sp = self.p.speed * 100.0;
                 caption(ui, "Speed");
                 if ui.add(egui::Slider::new(&mut sp, 25.0..=200.0).suffix("%").integer()).on_hover_text(format!("Speed  ({} / {})", keytext(ctx, Act::SpeedUp), keytext(ctx, Act::SpeedDown))).changed() { self.p.speed = sp / 100.0; self.dirty = true; }
-                if ui.small_button("Reset").on_hover_text(tip(ctx, "Reset speed", Act::SpeedReset)).clicked() { self.run(Act::SpeedReset); }
+                if ui.add(kb(ctx, "Reset", Act::SpeedReset).small()).on_hover_text(tip(ctx, "Reset speed", Act::SpeedReset)).clicked() { self.run(Act::SpeedReset); }
                 if self.show_tuning {
                     ui.add_space(12.0);
                     caption(ui, "Pitch");
                     let mut ch = ui.add(egui::Slider::new(&mut self.semis, -12..=12).suffix(" st")).on_hover_text(format!("Pitch  ({} / {})", keytext(ctx, Act::PitchUp), keytext(ctx, Act::PitchDown))).changed();
                     ch |= ui.add(egui::Slider::new(&mut self.cents, -50.0..=50.0).suffix(" ¢").integer()).on_hover_text(format!("Fine pitch  ({} / {})", keytext(ctx, Act::CentsUp), keytext(ctx, Act::CentsDown))).changed();
-                    if ui.small_button("Reset").on_hover_text(tip(ctx, "Reset pitch", Act::PitchReset)).clicked() { self.semis = 0; self.cents = 0.0; ch = true; }
+                    if ui.add(kb(ctx, "Reset", Act::PitchReset).small()).on_hover_text(tip(ctx, "Reset pitch", Act::PitchReset)).clicked() { self.semis = 0; self.cents = 0.0; ch = true; }
                     if ch { self.apply_pitch(); }
                     ui.add_space(12.0);
                     caption(ui, "Level");
@@ -902,7 +906,7 @@ impl App {
                 for (t, n) in [(Tab::Markers, "Markers"), (Tab::Eq, "EQ"), (Tab::Notes, "Notes")] {
                     if !self.show_eq && t == Tab::Eq { continue; }
                     let a = match t { Tab::Markers => Act::TabMarkers, Tab::Eq => Act::TabEq, Tab::Notes => Act::TabNotes };
-                    if ui.selectable_label(self.tab == t, n).on_hover_text(tip(ctx, n, a)).clicked() { self.tab = t; }
+                    if ui.add(kb(ctx, n, a).selected(self.tab == t)).on_hover_text(tip(ctx, n, a)).clicked() { self.tab = t; }
                 }
             });
             ui.separator();

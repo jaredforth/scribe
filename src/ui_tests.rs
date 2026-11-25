@@ -125,8 +125,8 @@ fn time_formatting() {
 fn shortcut_labels_show_symbols_and_names() {
     let ctx = egui::Context::default();
     assert_eq!(keytext(&ctx, Act::Open), "⌘O");
-    assert_eq!(keytext(&ctx, Act::PitchUp), "⇧↑");
-    assert_eq!(keytext(&ctx, Act::CentsUp), "⌥↑");
+    assert_eq!(keytext(&ctx, Act::PitchUp), "Shift+↑");
+    assert_eq!(keytext(&ctx, Act::CentsUp), "Opt+↑");
     assert_eq!(keytext(&ctx, Act::Help), "?");
     assert_eq!(tip(&ctx, "Bass focus", Act::BassFocus), "Bass focus  (B)");
     for k in KEYS { assert!(!shown(&ctx, k).is_empty(), "{}", k.label); }
