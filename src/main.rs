@@ -57,6 +57,7 @@ fn style(ctx: &egui::Context) {
         s.spacing.button_padding = vec2(12.0, 6.0);
         s.spacing.interact_size.y = 28.0;
         s.spacing.slider_width = 130.0;
+        s.spacing.menu_margin = egui::Margin::same(8.0); // room above the first and below the last menu item
         for (t, sz) in [(Body, 13.0), (Button, 13.0), (Small, 10.5), (Heading, 13.0), (Monospace, 13.0)] {
             if let Some(f) = s.text_styles.get_mut(&t) { f.size = sz; }
         }

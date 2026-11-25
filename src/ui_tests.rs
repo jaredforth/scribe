@@ -709,6 +709,7 @@ fn style_applies_the_palette() {
     style(&ctx);
     assert_eq!(ctx.style().visuals.panel_fill, PANEL);
     assert_eq!(ctx.style().spacing.interact_size.y, 28.0);
+    assert_eq!(ctx.style().spacing.menu_margin, egui::Margin::same(8.0));
 }
 
 #[test]
