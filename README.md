@@ -6,6 +6,13 @@ A desktop tool for transcribing music by ear. Load a recording, slow it down wit
 
 Built in Rust with [egui](https://github.com/emilk/egui).
 
+## Modes
+
+Switch at the top right. Scribe starts in **Minimal**.
+
+- **Minimal:** just the waveform, markers, looping and speed.
+- **Assisted:** adds the spectrogram, piano roll, chord and note readout, pitch shift, EQ/effects and notes.
+
 ## Features
 
 - **Playback:** MP3, WAV, FLAC, OGG, M4A/AAC, AIFF and MP4 audio. Drag a file onto the window or use **Open**.

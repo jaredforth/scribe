@@ -65,6 +65,10 @@ struct Sidecar {
     pitch: f32,
 }
 
+/// Minimal: waveform, markers, loop, speed. Assisted: adds analysis (spectrogram, piano roll, chords), pitch, FX and notes.
+#[derive(PartialEq, Clone, Copy)]
+enum Mode { Minimal, Assisted }
+
 #[derive(PartialEq, Clone, Copy)]
 enum Tab { Markers, Fx, Chords, Notes }
 
@@ -89,6 +93,7 @@ struct App {
     show_spec: bool,
     show_roll: bool,
     show_tuning: bool,
+    mode: Mode,
     live_spec: bool,
     semis: i32,
     cents: f32,
@@ -117,7 +122,7 @@ impl App {
         let mut a = App {
             player, audio: None, path: None, name: String::new(), analysis: None, spec_tex: None, rx: None, loader: None,
             p: Params::default(), pos: 0.0, level: 0.0, vstart: 0.0, vlen: 10.0, sel: None, anchor: 0.0, follow: true,
-            show_wave: true, show_spec: shot.is_some(), show_roll: shot.is_some(), show_tuning: shot.is_some(), live_spec: false, semis: 0, cents: 0.0,
+            show_wave: true, show_spec: true, show_roll: true, show_tuning: true, mode: if shot.is_some() { Mode::Assisted } else { Mode::Minimal }, live_spec: false, semis: 0, cents: 0.0,
             markers: vec![], notes_text: String::new(), tab: Tab::Markers, dirty: false, last_save: Instant::now(),
             status, planner: rustfft::FftPlanner::new(), shot, frame: 0, shot_sent: false,
         };
@@ -627,6 +632,7 @@ impl eframe::App for App {
 
         // ---- UI ----
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(if self.name.is_empty() { "Scribe – drop an audio file to start".into() } else { format!("{} – Scribe", self.name) }));
+        let assisted = self.mode == Mode::Assisted;
         let bar = egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(12.0, 8.0));
         egui::TopBottomPanel::top("transport").frame(bar).show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -637,11 +643,13 @@ impl eframe::App for App {
                     if ui.button("Load demo tune").clicked() { ui.close_menu(); self.load_demo(); }
                     if ui.button("Save markers & notes").clicked() { ui.close_menu(); self.save_sidecar(); }
                     ui.separator();
-                    ui.checkbox(&mut self.show_tuning, "Speed, pitch & level");
-                    ui.checkbox(&mut self.show_wave, "Waveform");
-                    ui.checkbox(&mut self.show_spec, "Spectrum");
-                    ui.checkbox(&mut self.show_roll, "Piano roll");
                     ui.checkbox(&mut self.follow, "Follow playhead");
+                    if assisted {
+                        ui.checkbox(&mut self.show_tuning, "Pitch & level");
+                        ui.checkbox(&mut self.show_wave, "Waveform");
+                        ui.checkbox(&mut self.show_spec, "Spectrum");
+                        ui.checkbox(&mut self.show_roll, "Piano roll");
+                    }
                 });
                 ui.add_space(8.0);
                 if ui.button("⏮").on_hover_text("Previous marker").clicked() { self.jump_marker(-1); }
@@ -666,17 +674,21 @@ impl eframe::App for App {
                             }
                         });
                     });
+                    ui.selectable_value(&mut self.mode, Mode::Assisted, "Assisted");
+                    ui.selectable_value(&mut self.mode, Mode::Minimal, "Minimal");
+                    ui.add_space(8.0);
                     if ui.button("Fit").clicked() { self.vstart = 0.0; self.vlen = self.dur(); }
                     if ui.button("−").on_hover_text("Zoom out").clicked() { self.zoom(1.6, self.vstart + self.vlen / 2.0); }
                     if ui.button("+").on_hover_text("Zoom in").clicked() { self.zoom(0.6, self.vstart + self.vlen / 2.0); }
                 });
             });
-            if self.show_tuning { ui.add_space(4.0);
+            ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let mut sp = self.p.speed * 100.0;
                 ui.label("Speed");
                 if ui.add(egui::Slider::new(&mut sp, 25.0..=200.0).suffix("%").integer()).changed() { self.p.speed = sp / 100.0; self.dirty = true; }
                 if ui.small_button("Reset").clicked() { self.p.speed = 1.0; }
+                if assisted && self.show_tuning {
                 ui.separator();
                 ui.label("Pitch");
                 let mut ch = ui.add(egui::Slider::new(&mut self.semis, -12..=12).suffix(" st")).changed();
@@ -687,12 +699,13 @@ impl eframe::App for App {
                 let (r, _) = ui.allocate_exact_size(vec2(60.0, 8.0), Sense::hover());
                 ui.painter().rect_filled(r, 4.0, Color32::from_gray(40));
                 ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(r.width() * self.level.min(1.0), r.height())), 4.0, if self.level > 1.0 { Color32::RED } else { Color32::from_rgb(80, 200, 120) });
-            }); }
+                }
+            });
         });
 
         egui::TopBottomPanel::bottom("status").frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(12.0, 5.0))).show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.label(self.current_info());
+                if assisted { ui.label(self.current_info()); }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(egui::RichText::new(&self.status).weak());
                     if let Some(a) = &self.audio { ui.label(egui::RichText::new(format!("{} Hz", a.sr)).weak()); }
@@ -702,12 +715,13 @@ impl eframe::App for App {
         });
 
         egui::SidePanel::right("side").default_width(300.0).frame(egui::Frame::none().fill(PANEL).inner_margin(12.0)).show(ctx, |ui| {
-            ui.horizontal(|ui| {
+            if !assisted { self.tab = Tab::Markers; }
+            if assisted { ui.horizontal(|ui| {
                 for (t, n) in [(Tab::Markers, "Markers"), (Tab::Fx, "FX & EQ"), (Tab::Chords, "Chords"), (Tab::Notes, "Notes")] {
                     if ui.selectable_label(self.tab == t, n).clicked() { self.tab = t; }
                 }
             });
-            ui.separator();
+            ui.separator(); }
             match self.tab {
                 Tab::Markers => self.markers_tab(ui),
                 Tab::Fx => self.fx_tab(ui),
@@ -718,7 +732,7 @@ impl eframe::App for App {
 
         egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::from_gray(12))).show(ctx, |ui| {
             let full = ui.available_rect_before_wrap();
-            let weights = [(self.show_wave, 1.0f32), (self.show_spec, 1.3), (self.show_roll, 1.7)];
+            let weights = [(self.show_wave || !assisted, 1.0f32), (assisted && self.show_spec, 1.3), (assisted && self.show_roll, 1.7)];
             let total: f32 = weights.iter().filter(|w| w.0).map(|w| w.1).sum();
             let mut y = full.top();
             for (i, (on, w)) in weights.iter().enumerate() {
