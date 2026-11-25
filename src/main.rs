@@ -13,27 +13,26 @@ const GUTTER: f32 = 52.0;
 const ACCENT: Color32 = Color32::from_rgb(90, 170, 255);
 const PANEL: Color32 = Color32::from_rgb(24, 26, 31);
 
-/// App icon: dark rounded tile, waveform bars, playhead.
+/// App icon: dark rounded tile with three abstract sound bars.
 fn icon() -> egui::IconData {
     const N: usize = 256;
-    let bars = [0.25f32, 0.5, 0.8, 0.55, 0.95, 0.4, 0.65, 0.3];
+    let bars = [(0.30f32, 0.13f32), (0.50, 0.30), (0.70, 0.20)]; // (x, half-height)
     let mut rgba = vec![0u8; N * N * 4];
     for y in 0..N {
         for x in 0..N {
-            let (fx, fy) = (x as f32 / N as f32, y as f32 / N as f32);
-            let (dx, dy) = ((fx - 0.5).abs() - 0.5 + 0.18, (fy - 0.5).abs() - 0.5 + 0.18);
+            let (fx, fy) = ((x as f32 + 0.5) / N as f32, (y as f32 + 0.5) / N as f32);
+            let (dx, dy) = ((fx - 0.5).abs() - 0.32, (fy - 0.5).abs() - 0.32);
             let d = (dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - 0.18) * N as f32;
             let a = (0.5 - d).clamp(0.0, 1.0);
             if a == 0.0 { continue; }
-            let g = 20.0 + 22.0 * fy;
-            let mut c = [g as u8, (g + 4.0) as u8, (g + 14.0) as u8];
-            let i = ((fx - 0.14) / 0.72 * bars.len() as f32).floor();
-            if (0.0..bars.len() as f32).contains(&i) {
-                let local = ((fx - 0.14) / 0.72 * bars.len() as f32).fract();
-                if (0.2..0.8).contains(&local) && (fy - 0.5).abs() < bars[i as usize] * 0.32 { c = [90, 170, 255]; }
+            let mut c = [22.0f32, 24.0, 30.0];
+            for (bx, h) in bars {
+                let r = 0.055;
+                let py = fy.clamp(0.5 - (h - r), 0.5 + (h - r));
+                let cov = (0.5 - ((fx - bx).hypot(fy - py) - r) * N as f32).clamp(0.0, 1.0);
+                for (k, t) in [90.0f32, 170.0, 255.0].iter().enumerate() { c[k] += (t - c[k]) * cov; }
             }
-            if (fx - 0.62).abs() < 0.012 && (0.16..0.84).contains(&fy) { c = [255, 80, 80]; }
-            rgba[(y * N + x) * 4..][..4].copy_from_slice(&[c[0], c[1], c[2], (a * 255.0) as u8]);
+            rgba[(y * N + x) * 4..][..4].copy_from_slice(&[c[0] as u8, c[1] as u8, c[2] as u8, (a * 255.0) as u8]);
         }
     }
     egui::IconData { rgba, width: N as u32, height: N as u32 }

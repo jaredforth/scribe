@@ -1,4 +1,6 @@
-# Scribe
+<p align="center"><img src="assets/icon.png" width="128" alt="Scribe logo"></p>
+
+<h1 align="center">Scribe</h1>
 
 A desktop tool for transcribing music by ear. Load a recording, slow it down without changing pitch, loop the hard bits, and let Scribe show you the notes and chords.
 
