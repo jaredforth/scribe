@@ -1,0 +1,44 @@
+# Scribe
+
+A desktop tool for transcribing music by ear. Load a recording, slow it down without changing pitch, loop the hard bits, and let Scribe show you the notes and chords.
+
+Built in Rust with [egui](https://github.com/emilk/egui).
+
+## Features
+
+- **Playback:** MP3, WAV, FLAC, OGG, M4A/AAC, AIFF and MP4 audio. Drag a file onto the window or use **Open**.
+- **Practice tools:** speed from 25% to 200% with pitch preserved, pitch shift in semitones and cents, A–B looping, and loop-from-selection.
+- **Markers and notes:** drop named markers, jump between them, loop a section, and keep free-text notes with timestamps. Everything is saved next to the audio file as `<file>.transcribe.json`.
+- **Analysis:** waveform, spectrogram (or live spectrum), a piano roll of detected notes, and estimated chord changes. The spectrogram and piano roll are hidden by default: turn them on under **More**.
+- **Sound shaping:** 5-band EQ, reverb, echo, vocal reduction, mono, and a soft limiter to avoid clipping. Click a piano key to hear the pitch.
+
+Chord and note detection are estimates, so check them against your ears.
+
+## Shortcuts
+
+| Key | Action |
+| --- | --- |
+| Space | Play / pause |
+| M | Add marker at playhead |
+| L | Toggle loop |
+| ← / → | Seek 2 s (10 s with Shift) |
+| ↑ / ↓ | Speed ±5% |
+| Scroll / pinch | Zoom; Shift+scroll to pan |
+| Drag | Select a region (right-click to loop it) |
+
+## Build and run
+
+```sh
+cargo run --release              # run
+cargo run --release -- song.mp3  # open a file directly
+```
+
+On Linux you may need ALSA development headers (`libasound2-dev`).
+
+## Package (macOS)
+
+```sh
+./package.sh
+```
+
+Produces `dist/Scribe.app` and `dist/Scribe.dmg`. The app is not code-signed or notarized, so other Macs will ask you to right-click ▸ Open on first launch.
