@@ -104,7 +104,7 @@ static KEYS: &[Entry] = &[
     e(Act::SetLoopB, N, Key::O, "Set loop end at playhead", "Loop & markers"),
     e(Act::LoopSel, SH, Key::L, "Loop the selection", "Loop & markers"),
     e(Act::LoopWhole, AL, Key::L, "Loop the whole file", "Loop & markers"),
-    e(Act::LoopSection, SH, Key::M, "Loop the current marker section", "Loop & markers"),
+    e(Act::LoopSection, SH, Key::M, "Loop the section between markers", "Loop & markers"),
     e(Act::AddMarker, N, Key::M, "Add marker at playhead", "Loop & markers"),
     e(Act::DelMarker, N, Key::Backspace, "Delete nearest marker", "Loop & markers"),
     e(Act::ZoomIn, N, Key::Equals, "Zoom in", "View"),
@@ -143,6 +143,18 @@ static KEYS: &[Entry] = &[
     e(Act::Demo, CM, Key::D, "Load demo tune", "File"),
     e(Act::Save, CM, Key::S, "Save markers & notes", "File"),
 ];
+
+/// The section to loop: between the two markers around `pos` (clamped to the first/last pair).
+/// With fewer than two markers the file start/end stand in for the missing one.
+fn marker_section(markers: &[Marker], pos: f64, dur: f64) -> (f64, f64) {
+    let i = markers.iter().rposition(|m| m.t <= pos + 0.05);
+    if markers.len() >= 2 {
+        let i = i.unwrap_or(0).min(markers.len() - 2);
+        (markers[i].t, markers[i + 1].t)
+    } else {
+        (i.map(|i| markers[i].t).unwrap_or(0.0), markers.get(i.map_or(0, |i| i + 1)).map(|m| m.t).unwrap_or(dur))
+    }
+}
 
 /// Display text for an action's shortcut, e.g. "⌘O".
 fn keytext(ctx: &egui::Context, a: Act) -> String {
@@ -685,9 +697,7 @@ impl App {
             LoopSel => if let Some((x, y)) = self.sel { self.set_loop(x, y) },
             LoopWhole => { self.p.loop_a = 0.0; self.p.loop_b = d; self.dirty = true; }
             LoopSection if d > 0.0 => {
-                let i = self.markers.iter().rposition(|m| m.t <= pos + 0.05);
-                let start = i.map(|i| self.markers[i].t).unwrap_or(0.0);
-                let end = self.markers.get(i.map_or(0, |i| i + 1)).map(|m| m.t).unwrap_or(d);
+                let (start, end) = marker_section(&self.markers, pos, d);
                 self.set_loop(start, end);
                 self.seek(start);
             }
@@ -1081,6 +1091,18 @@ fn main() -> eframe::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marker_section_between_two_markers() {
+        let m = |t: f64| Marker { t, name: String::new() };
+        let two = [m(10.0), m(20.0)];
+        for pos in [0.0, 10.0, 15.0, 20.0, 99.0] { assert_eq!(marker_section(&two, pos, 100.0), (10.0, 20.0)); }
+        let three = [m(10.0), m(20.0), m(30.0)];
+        assert_eq!(marker_section(&three, 25.0, 100.0), (20.0, 30.0));
+        assert_eq!(marker_section(&three, 30.0, 100.0), (20.0, 30.0));
+        assert_eq!(marker_section(&[m(10.0)], 12.0, 100.0), (10.0, 100.0));
+        assert_eq!(marker_section(&[], 5.0, 100.0), (0.0, 100.0));
+    }
 
     #[test]
     fn shortcuts_are_unique_and_specific_first() {
