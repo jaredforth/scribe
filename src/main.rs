@@ -654,6 +654,16 @@ impl eframe::App for App {
                 if ui.button("Whole file").clicked() { self.p.loop_a = 0.0; self.p.loop_b = self.dur(); self.dirty = true; }
                 ui.label(egui::RichText::new(format!("{} – {}", fmt_time(self.p.loop_a), fmt_time(self.p.loop_b))).monospace().weak());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.menu_button("?", |ui| {
+                        ui.label(egui::RichText::new("Keyboard shortcuts").strong());
+                        egui::Grid::new("keys").num_columns(2).spacing([20.0, 4.0]).show(ui, |ui| {
+                            for (k, d) in [("Space", "Play / pause"), ("M", "Add marker at playhead"), ("L", "Toggle loop"), ("← / →", "Seek 2 s (Shift: 10 s)"), ("Home", "Back to start"), ("↑ / ↓", "Speed ±5%"), ("Scroll / pinch", "Zoom"), ("Shift + scroll", "Pan"), ("Drag", "Select a region"), ("Right-click", "Marker, play from here, loop selection")] {
+                                ui.label(egui::RichText::new(k).monospace());
+                                ui.label(d);
+                                ui.end_row();
+                            }
+                        });
+                    });
                     if ui.button("Fit").clicked() { self.vstart = 0.0; self.vlen = self.dur(); }
                     if ui.button("−").on_hover_text("Zoom out").clicked() { self.zoom(1.6, self.vstart + self.vlen / 2.0); }
                     if ui.button("+").on_hover_text("Zoom in").clicked() { self.zoom(0.6, self.vstart + self.vlen / 2.0); }
