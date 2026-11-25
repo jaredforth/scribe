@@ -10,7 +10,7 @@ Built in Rust with [egui](https://github.com/emilk/egui).
 
 The badge is the CI run: green means 100% line and function coverage (see [Tests](#tests)). It updates on every push.
 
-The **EQ** panel (5-band EQ, volume, bass focus) is hidden until you turn it on under **More**. Its settings stay active while the panel is hidden.
+The **EQ** tab in the side panel (key **3**) holds the 5-band EQ, volume and bass focus.
 
 ## Features
 

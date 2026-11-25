@@ -418,9 +418,7 @@ fn panel_toggles_and_tabs() {
     let (w, r, t) = (h.app.show_wave, h.app.show_roll, h.app.show_tuning);
     for a in [Act::ToggleWave, Act::ToggleRoll, Act::TogglePitch] { h.app.run(a); }
     assert_eq!((!w, !r, !t), (h.app.show_wave, h.app.show_roll, h.app.show_tuning));
-    h.app.run(Act::ToggleEq); assert!(h.app.show_eq);
-    h.app.run(Act::ToggleEq); assert!(!h.app.show_eq);
-    h.app.run(Act::TabEq); assert!(h.app.show_eq && h.app.tab == Tab::Eq);
+    h.app.run(Act::TabEq); assert!(h.app.tab == Tab::Eq);
     h.app.run(Act::TabMarkers); assert!(h.app.tab == Tab::Markers);
     h.app.run(Act::TabNotes); assert!(h.app.tab == Tab::Notes);
     let f = h.app.follow;
@@ -534,7 +532,6 @@ fn every_panel_state_renders() {
         for tab in [Tab::Markers, Tab::Notes, Tab::Eq] {
             h.app.tab = tab;
             for eq in [false, true] {
-                h.app.show_eq = eq;
                 for live in [false, true] {
                     h.app.p.playing = live;
                     h.app.show_help = eq && live;
@@ -617,9 +614,8 @@ fn sweeping_clicks_over_every_layout_reaches_all_widgets() {
         h.app.show_roll = roll;
         h.app.markers = vec![Marker { t: 1.0, name: "x".into() }, Marker { t: 5.0, name: "y".into() }];
         h.app.sel = Some((2.0, 3.0));
-        for (tab, eq) in [(Tab::Markers, false), (Tab::Notes, false), (Tab::Eq, true)] {
+        for tab in [Tab::Markers, Tab::Notes, Tab::Eq] {
             h.app.tab = tab;
-            h.app.show_eq = eq;
             h.sweep(26.0);
         }
         h.app.show_help = true;
@@ -631,7 +627,6 @@ fn sweeping_clicks_over_every_layout_reaches_all_widgets() {
 fn dragging_sliders_and_spectrum_controls() {
     let mut h = H::demo();
     h.app.tab = Tab::Eq;
-    h.app.show_eq = true;
     h.frame();
     let mut y = 40.0;
     while y < 780.0 {
