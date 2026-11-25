@@ -10,21 +10,14 @@ Built in Rust with [egui](https://github.com/emilk/egui).
 
 The badge is the CI run: green means 100% line and function coverage (see [Tests](#tests)). It updates on every push.
 
-## Modes
-
-Switch at the top right. Scribe starts in **Minimal**.
-
-- **Minimal:** just the waveform, markers, notes, looping and speed.
-- **Assisted:** adds the spectrogram, piano roll, chord and note readout, pitch shift and a live spectrum.
-
-The **EQ** panel (5-band EQ, volume, vocal reduction, mono) works in either mode and is hidden until you turn it on under **More**. Its settings stay active while the panel is hidden.
+The **EQ** panel (5-band EQ, volume, vocal reduction, mono) is hidden until you turn it on under **More**. Its settings stay active while the panel is hidden.
 
 ## Features
 
 - **Playback:** MP3, WAV, FLAC, OGG, M4A/AAC, AIFF and MP4 audio. Drag a file onto the window or use **Open**.
 - **Practice tools:** speed from 25% to 200% with pitch preserved, pitch shift in semitones and cents, A–B looping, and loop-from-selection.
 - **Markers and notes:** drop named markers, jump between them, loop a section, and keep free-text notes with timestamps. Everything is saved next to the audio file as `<file>.transcribe.json`.
-- **Analysis:** waveform, spectrogram (or live spectrum), a piano roll of detected notes, and estimated chord changes. The spectrogram and piano roll are hidden by default: turn them on under **More**.
+- **Analysis:** waveform, a piano roll of detected notes, and a chord and note readout at the playhead. The piano roll is hidden by default: turn it on under **More**.
 - **Bass focus (B):** plays a bass-only stem of the song, made with [Demucs](https://github.com/adefossez/demucs). The first time you turn it on for a file, Scribe runs `uvx demucs` (needs [uv](https://docs.astral.sh/uv/); the first run downloads Python packages and a model, so allow a few minutes) and saves the stem next to the audio as `<file>.bass.wav`. After that it loads instantly. Not available for the demo tune.
 - **Sound shaping:** 5-band EQ, vocal reduction, mono, and a soft limiter to avoid clipping. Click a piano key to hear the pitch.
 

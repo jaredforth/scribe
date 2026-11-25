@@ -1,12 +1,8 @@
 //! Spectrogram image, note detection and chord detection (simple, heuristic).
 use crate::audio::Audio;
-use eframe::egui::{Color32, ColorImage};
 use rustfft::{num_complex::Complex, FftPlanner};
 use std::f32::consts::PI;
 
-pub const SPEC_ROWS: usize = 256;
-pub const SPEC_FMIN: f32 = 40.0;
-pub const SPEC_FMAX: f32 = 10000.0;
 pub const MIDI_LO: usize = 40;
 pub const MIDI_HI: usize = 100;
 pub const NOTE_NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -18,22 +14,12 @@ pub fn note_name(m: u8) -> String {
 pub struct Note { pub midi: u8, pub start: f64, pub end: f64, pub vel: f32 }
 pub struct Chord { pub start: f64, pub end: f64, pub name: String }
 pub struct Analysis {
-    pub spec: ColorImage,
     pub notes: Vec<Note>,
     pub chords: Vec<Chord>,
 }
 
 fn hann(n: usize) -> Vec<f32> {
     (0..n).map(|i| 0.5 - 0.5 * (2.0 * PI * i as f32 / n as f32).cos()).collect()
-}
-
-fn colormap(v: f32) -> Color32 {
-    const S: [(f32, [f32; 3]); 5] = [(0.0, [0., 0., 8.]), (0.25, [60., 10., 110.]), (0.5, [180., 40., 90.]), (0.75, [250., 140., 20.]), (1.0, [252., 250., 160.])];
-    let v = v.clamp(0.0, 1.0);
-    let w = S.windows(2).find(|w| v <= w[1].0).unwrap_or(&S[3..]);
-    let t = (v - w[0].0) / (w[1].0 - w[0].0);
-    let c = |i: usize| (w[0].1[i] + (w[1].1[i] - w[0].1[i]) * t) as u8;
-    Color32::from_rgb(c(0), c(1), c(2))
 }
 
 /// FFT magnitudes of `x[start..start+n]` (zero padded past the end).
@@ -50,32 +36,6 @@ pub fn analyze(au: &Audio) -> Analysis {
     let sr = au.sr as f32;
     let mut planner = FftPlanner::<f32>::new();
     let mut buf = Vec::new();
-
-    // ---- spectrogram ----
-    let nfft = 4096;
-    let fft = planner.plan_fft_forward(nfft);
-    let win = hann(nfft);
-    let hop = (x.len() / 2400).max(256);
-    let cols = (x.len().saturating_sub(nfft) / hop + 1).max(1);
-    let binhz = sr / nfft as f32;
-    let fmax = SPEC_FMAX.min(sr / 2.0 - 1.0);
-    let mut db = vec![0f32; cols * SPEC_ROWS];
-    let mut gmax = -200f32;
-    for c in 0..cols {
-        let m = mags(&fft, x, c * hop, &win, &mut buf);
-        for y in 0..SPEC_ROWS {
-            let fr = (SPEC_ROWS - 1 - y) as f32 / (SPEC_ROWS - 1) as f32;
-            let f = SPEC_FMIN * (fmax / SPEC_FMIN).powf(fr);
-            let b = f / binhz;
-            let i = (b as usize).min(m.len() - 2);
-            let v = m[i] + (m[i + 1] - m[i]) * (b - i as f32).clamp(0.0, 1.0);
-            let d = 20.0 * (v + 1e-6).log10();
-            db[y * cols + c] = d;
-            gmax = gmax.max(d);
-        }
-    }
-    let pixels = db.iter().map(|&d| colormap((d - (gmax - 70.0)) / 70.0)).collect();
-    let spec = ColorImage { size: [cols, SPEC_ROWS], pixels };
 
     // ---- per-note energy frames ----
     let nfft2 = 8192;
@@ -178,7 +138,7 @@ pub fn analyze(au: &Audio) -> Analysis {
     for c in chords {
         match merged.last_mut() { Some(l) if l.name == c.name => l.end = c.end, _ => merged.push(c) }
     }
-    Analysis { spec, notes, chords: merged }
+    Analysis { notes, chords: merged }
 }
 
 #[cfg(test)]
@@ -203,16 +163,6 @@ mod tests {
     }
 
     #[test]
-    fn colormap_runs_dark_to_bright_and_clamps() {
-        assert_eq!(colormap(-5.0), Color32::from_rgb(0, 0, 8));
-        assert_eq!(colormap(0.0), Color32::from_rgb(0, 0, 8));
-        assert_eq!(colormap(1.0), Color32::from_rgb(252, 250, 160));
-        assert_eq!(colormap(9.0), colormap(1.0));
-        let lum = |c: Color32| c.r() as u32 + c.g() as u32 + c.b() as u32;
-        assert!(lum(colormap(0.9)) > lum(colormap(0.3)));
-    }
-
-    #[test]
     fn hann_window_shape() {
         let w = hann(8);
         assert_eq!((w[0], w[4]), (0.0, 1.0));
@@ -223,7 +173,6 @@ mod tests {
     fn single_note_is_found_with_its_pitch() {
         let a = analyze(&tone(44100, 3.0, &[220.0])); // A3
         assert!(a.notes.iter().any(|n| n.midi == 57 && n.end - n.start > 1.0), "A3 not found among {} notes", a.notes.len());
-        assert_eq!(a.spec.size[1], SPEC_ROWS);
     }
 
     #[test]
@@ -246,7 +195,6 @@ mod tests {
     #[test]
     fn audio_shorter_than_one_window_still_analyses() {
         let a = analyze(&tone(44100, 0.05, &[220.0]));
-        assert_eq!(a.spec.size[0], 1);
         assert!(!a.chords.is_empty());
     }
 

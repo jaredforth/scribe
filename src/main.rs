@@ -3,8 +3,8 @@ mod audio;
 mod bass;
 mod shell;
 
-use analysis::{note_name, Analysis, MIDI_HI, MIDI_LO, SPEC_FMAX, SPEC_FMIN};
-use audio::{Audio, Params, Player, PEAK_BLOCK, SCOPE};
+use analysis::{note_name, Analysis, MIDI_HI, MIDI_LO};
+use audio::{Audio, Params, Player, PEAK_BLOCK};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Key, Modifiers, Rect, Sense, Stroke};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -77,8 +77,8 @@ enum Act {
     SpeedUp, SpeedDown, SpeedReset, PitchUp, PitchDown, CentsUp, CentsDown, PitchReset,
     VolUp, VolDown, VocalCut, Mono, BassFocus, EqFlat,
     Open, Demo, Save, Timestamp, Help,
-    ToggleMode, ToggleEq, ToggleFollow, ToggleWave, ToggleSpec, ToggleRoll, TogglePitch, LiveSpec,
-    TabMarkers, TabNotes, TabEq, TabChords,
+    ToggleEq, ToggleFollow, ToggleWave, ToggleRoll, TogglePitch,
+    TabMarkers, TabNotes, TabEq,
 }
 
 struct Entry { act: Act, mods: Modifiers, key: Key, label: &'static str, group: &'static str }
@@ -115,7 +115,6 @@ static KEYS: &[Entry] = &[
     e(Act::PanLeft, N, Key::Comma, "Pan left", "View"),
     e(Act::PanRight, N, Key::Period, "Pan right", "View"),
     e(Act::ToggleFollow, N, Key::F, "Follow playhead", "View"),
-    e(Act::ToggleMode, N, Key::A, "Switch Minimal / Assisted", "View"),
     e(Act::Help, N, Key::Questionmark, "Show keyboard shortcuts", "View"),
     e(Act::SpeedUp, N, Key::ArrowUp, "Speed +5%", "Speed & pitch"),
     e(Act::SpeedDown, N, Key::ArrowDown, "Speed −5%", "Speed & pitch"),
@@ -136,12 +135,9 @@ static KEYS: &[Entry] = &[
     e(Act::TabNotes, N, Key::Num2, "Notes tab", "Panels"),
     e(Act::TabEq, N, Key::Num3, "EQ tab", "Panels"),
     e(Act::Timestamp, CM, Key::T, "Insert timestamp in notes", "Panels"),
-    e(Act::TabChords, N, Key::Num4, "Chords tab", "Assisted mode"),
-    e(Act::ToggleWave, N, Key::W, "Waveform", "Assisted mode"),
-    e(Act::ToggleSpec, N, Key::G, "Spectrogram", "Assisted mode"),
-    e(Act::ToggleRoll, N, Key::P, "Piano roll", "Assisted mode"),
-    e(Act::LiveSpec, N, Key::V, "Spectrogram / live spectrum", "Assisted mode"),
-    e(Act::TogglePitch, N, Key::T, "Pitch & level row", "Assisted mode"),
+    e(Act::ToggleWave, N, Key::W, "Waveform", "View"),
+    e(Act::ToggleRoll, N, Key::P, "Piano roll", "View"),
+    e(Act::TogglePitch, N, Key::T, "Pitch & level row", "View"),
     e(Act::Open, CM, Key::O, "Open audio", "File"),
     e(Act::Demo, CM, Key::D, "Load demo tune", "File"),
     e(Act::Save, CM, Key::S, "Save markers & notes", "File"),
@@ -226,12 +222,8 @@ struct Sidecar {
     pitch: f32,
 }
 
-/// Minimal: waveform, markers, loop, speed. Assisted: adds analysis (spectrogram, piano roll, chords), pitch and notes.
 #[derive(PartialEq, Clone, Copy)]
-enum Mode { Minimal, Assisted }
-
-#[derive(PartialEq, Clone, Copy)]
-enum Tab { Markers, Eq, Chords, Notes }
+enum Tab { Markers, Eq, Notes }
 
 struct App {
     player: Player,
@@ -241,7 +233,6 @@ struct App {
     path: Option<PathBuf>,
     name: String,
     analysis: Option<Analysis>,
-    spec_tex: Option<egui::TextureHandle>,
     rx: Option<mpsc::Receiver<Analysis>>,
     bass_rx: Option<mpsc::Receiver<Result<Audio, String>>>,
     bass_started: bool,
@@ -255,14 +246,11 @@ struct App {
     anchor: f64,
     follow: bool,
     show_wave: bool,
-    show_spec: bool,
     show_roll: bool,
     show_tuning: bool,
-    mode: Mode,
     show_eq: bool,
     show_help: bool,
     keys: Vec<&'static Entry>,
-    live_spec: bool,
     semis: i32,
     cents: f32,
     markers: Vec<Marker>,
@@ -271,7 +259,6 @@ struct App {
     dirty: bool,
     last_save: Instant,
     status: String,
-    planner: rustfft::FftPlanner<f32>,
     // screenshot mode
     shot: Option<PathBuf>,
     frame: u32,
@@ -295,11 +282,11 @@ impl App {
         let Os { player, pick: picker, separate } = os;
         let status = player.status.clone();
         let mut a = App {
-            player, picker, separate, audio: None, path: None, name: String::new(), analysis: None, spec_tex: None, rx: None, bass_rx: None, bass_started: false, loader: None,
+            player, picker, separate, audio: None, path: None, name: String::new(), analysis: None, rx: None, bass_rx: None, bass_started: false, loader: None,
             p: Params::default(), pos: 0.0, level: 0.0, vstart: 0.0, vlen: 10.0, sel: None, anchor: 0.0, follow: true,
-            show_wave: true, show_spec: true, show_roll: true, show_tuning: true, show_eq: false, show_help: false, keys: sorted_keys(), mode: if shot.is_some() { Mode::Assisted } else { Mode::Minimal }, live_spec: false, semis: 0, cents: 0.0,
+            show_wave: true, show_roll: shot.is_some(), show_tuning: true, show_eq: false, show_help: false, keys: sorted_keys(), semis: 0, cents: 0.0,
             markers: vec![], notes_text: String::new(), tab: Tab::Markers, dirty: false, last_save: Instant::now(),
-            status, planner: rustfft::FftPlanner::new(), shot, frame: 0, shot_sent: false,
+            status, shot, frame: 0, shot_sent: false,
         };
         match open {
             Some(p) => a.open(p),
@@ -340,7 +327,6 @@ impl App {
         self.markers.clear();
         self.notes_text.clear();
         self.analysis = None;
-        self.spec_tex = None;
         self.p.loop_a = 0.0; self.p.loop_b = au.dur(); self.p.looping = false;
         self.name = name;
         let (tx, rx) = mpsc::channel();
@@ -542,57 +528,6 @@ impl App {
         self.overlays(ui, wr, Rect::from_min_max(pos2(wr.left(), rr.top()), wr.max));
     }
 
-    fn spectrum(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        let tr = Rect::from_min_max(pos2(rect.left() + GUTTER, rect.top()), rect.max);
-        let p = ui.painter_at(rect);
-        p.rect_filled(rect, 0.0, BG);
-        p.rect_filled(Rect::from_min_max(rect.min, pos2(tr.left(), rect.bottom())), 0.0, PANEL);
-        let fy = |f: f32| tr.bottom() - ((f / SPEC_FMIN).ln() / (SPEC_FMAX / SPEC_FMIN).ln()) * tr.height();
-        if !self.live_spec {
-            if let (Some(tex), Some(au)) = (&self.spec_tex, &self.audio) {
-                let d = au.dur();
-                let uv = Rect::from_min_max(pos2((self.vstart / d) as f32, 0.0), pos2(((self.vstart + self.vlen) / d) as f32, 1.0));
-                p.image(tex.id(), tr, uv, Color32::WHITE);
-            } else {
-                p.text(tr.center(), Align2::CENTER_CENTER, "Analysing…", FontId::proportional(13.0), MUTED);
-            }
-            for f in [100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0] {
-                let y = fy(f);
-                p.line_segment([pos2(tr.left(), y), pos2(tr.left() + 6.0, y)], Stroke::new(1.0, MUTED));
-                p.text(pos2(rect.left() + 6.0, y), Align2::LEFT_CENTER, if f >= 1000.0 { format!("{}k", f / 1000.0) } else { format!("{f}") }, FontId::proportional(10.0), MUTED);
-            }
-            self.time_input(ui, tr, "spec");
-            self.overlays(ui, tr, rect);
-        } else {
-            // live analyser from what is currently being played
-            let sr = self.audio.as_ref().map(|a| a.sr as f32).unwrap_or(44100.0);
-            let samples: Vec<f32> = {
-                let s = self.player.shared.lock().unwrap();
-                (0..SCOPE).map(|k| s.scope[(s.scope_i + k) % SCOPE]).collect()
-            };
-            let fft = self.planner.plan_fft_forward(SCOPE);
-            let mut buf: Vec<_> = samples.iter().enumerate().map(|(i, &v)| rustfft::num_complex::Complex::new(v * (0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / SCOPE as f32).cos()), 0.0)).collect();
-            fft.process(&mut buf);
-            let bars = (tr.width() / 5.0) as usize;
-            let fmax = SPEC_FMAX.min(sr / 2.0 - 1.0);
-            for b in 0..bars {
-                let f0 = SPEC_FMIN * (fmax / SPEC_FMIN).powf(b as f32 / bars as f32);
-                let f1 = SPEC_FMIN * (fmax / SPEC_FMIN).powf((b + 1) as f32 / bars as f32);
-                let (i0, i1) = ((f0 * SCOPE as f32 / sr) as usize, ((f1 * SCOPE as f32 / sr) as usize).max((f0 * SCOPE as f32 / sr) as usize + 1));
-                let m = buf[i0.min(SCOPE / 2 - 1)..i1.min(SCOPE / 2)].iter().fold(0f32, |a, c| a.max(c.norm()));
-                let v = ((20.0 * (m / 50.0 + 1e-6).log10() + 60.0) / 60.0).clamp(0.0, 1.0);
-                let x = tr.left() + b as f32 * 5.0;
-                p.rect_filled(Rect::from_min_max(pos2(x, tr.bottom() - v * tr.height()), pos2(x + 4.0, tr.bottom())), 1.0, Color32::from_rgb(90, (150.0 + 100.0 * v) as u8, 240 - (120.0 * v) as u8));
-            }
-            for f in [100.0, 1000.0, 10000.0f32] {
-                let x = tr.left() + ((f / SPEC_FMIN).ln() / (fmax / SPEC_FMIN).ln()) * tr.width();
-                p.line_segment([pos2(x, tr.top()), pos2(x, tr.bottom())], Stroke::new(1.0, Color32::from_gray(50)));
-                p.text(pos2(x + 2.0, tr.bottom() - 2.0), Align2::LEFT_BOTTOM, format!("{f} Hz"), FontId::proportional(10.0), MUTED);
-            }
-        }
-        p.text(pos2(rect.left() + 6.0, rect.top() + 4.0), Align2::LEFT_TOP, if self.live_spec { "LIVE" } else { "SPECTRUM" }, FontId::proportional(11.0), MUTED);
-    }
-
     fn piano_roll(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let tr = Rect::from_min_max(pos2(rect.left() + GUTTER, rect.top()), rect.max);
         let p = ui.painter_at(rect);
@@ -691,7 +626,6 @@ impl App {
 
     fn run(&mut self, a: Act) {
         use Act::*;
-        let asst = self.mode == Mode::Assisted;
         let d = self.dur();
         let centre = self.vstart + self.vlen / 2.0;
         let pos = self.pos;
@@ -746,18 +680,14 @@ impl App {
             Save => self.save_sidecar(),
             Timestamp => { self.tab = Tab::Notes; self.insert_timestamp(); }
             Help => self.show_help = !self.show_help,
-            ToggleMode => self.mode = if asst { Mode::Minimal } else { Mode::Assisted },
             ToggleEq => self.show_eq = !self.show_eq,
             ToggleFollow => self.follow = !self.follow,
-            ToggleWave if asst => self.show_wave = !self.show_wave,
-            ToggleSpec if asst => self.show_spec = !self.show_spec,
-            ToggleRoll if asst => self.show_roll = !self.show_roll,
-            TogglePitch if asst => self.show_tuning = !self.show_tuning,
-            LiveSpec if asst => self.live_spec = !self.live_spec,
+            ToggleWave => self.show_wave = !self.show_wave,
+            ToggleRoll => self.show_roll = !self.show_roll,
+            TogglePitch => self.show_tuning = !self.show_tuning,
             TabMarkers => self.tab = Tab::Markers,
             TabNotes => self.tab = Tab::Notes,
             TabEq => { self.show_eq = true; self.tab = Tab::Eq; }
-            TabChords if asst => self.tab = Tab::Chords,
             _ => {}
         }
     }
@@ -816,20 +746,6 @@ impl App {
         ui.checkbox(&mut self.p.mono, format!("Mono   {}", keytext(ui.ctx(), Act::Mono)));
     }
 
-    fn chords_tab(&mut self, ui: &mut egui::Ui) {
-        let mut go = None;
-        let Some(a) = &self.analysis else { ui.label("Analysing…"); return; };
-        let list: Vec<_> = a.chords.iter().filter(|c| c.name != "N").collect();
-        ui.label(format!("{} chord changes detected (estimates)", list.len()));
-        egui::ScrollArea::vertical().show_rows(ui, 20.0, list.len(), |ui, range| {
-            for c in &list[range] {
-                let on = self.pos >= c.start && self.pos < c.end;
-                if ui.selectable_label(on, format!("{}   {}", fmt_time(c.start), c.name)).clicked() { go = Some(c.start); }
-            }
-        });
-        if let Some(t) = go { self.seek(t); }
-    }
-
     fn notes_tab(&mut self, ui: &mut egui::Ui) {
         if ui.button(format!("Insert timestamp   {}", keytext(ui.ctx(), Act::Timestamp))).clicked() { self.insert_timestamp(); }
         let h = ui.available_height();
@@ -876,7 +792,6 @@ impl App {
         }
         if let Some(rx) = &self.rx {
             if let Ok(a) = rx.try_recv() {
-                self.spec_tex = Some(ctx.load_texture("spec", a.spec.clone(), egui::TextureOptions::LINEAR));
                 self.analysis = Some(a);
                 self.rx = None;
                 self.status = "Ready".into();
@@ -915,7 +830,6 @@ impl App {
 
         // ---- UI ----
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(if self.name.is_empty() { "Scribe – drop an audio file to start".into() } else { format!("{} – Scribe", self.name) }));
-        let assisted = self.mode == Mode::Assisted;
         let bar = egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(16.0, 12.0));
         egui::TopBottomPanel::top("transport").frame(bar).show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -928,12 +842,9 @@ impl App {
                     let lbl = |t: &str, a: Act| format!("{t}   {}", keytext(ctx, a));
                     ui.checkbox(&mut self.follow, lbl("Follow playhead", Act::ToggleFollow));
                     ui.checkbox(&mut self.show_eq, lbl("EQ panel", Act::ToggleEq));
-                    if assisted {
-                        ui.checkbox(&mut self.show_tuning, lbl("Pitch & level", Act::TogglePitch));
-                        ui.checkbox(&mut self.show_wave, lbl("Waveform", Act::ToggleWave));
-                        ui.checkbox(&mut self.show_spec, lbl("Spectrogram", Act::ToggleSpec));
-                        ui.checkbox(&mut self.show_roll, lbl("Piano roll", Act::ToggleRoll));
-                    }
+                    ui.checkbox(&mut self.show_tuning, lbl("Pitch & level", Act::TogglePitch));
+                    ui.checkbox(&mut self.show_wave, lbl("Waveform", Act::ToggleWave));
+                    ui.checkbox(&mut self.show_roll, lbl("Piano roll", Act::ToggleRoll));
                 });
                 ui.add_space(12.0);
                 if ui.button("⏮").on_hover_text(tip(ctx, "Previous marker", Act::PrevMarker)).clicked() { self.jump_marker(-1); }
@@ -951,8 +862,6 @@ impl App {
                 if self.p.looping { ui.label(egui::RichText::new(format!("{} – {}", fmt_time(self.p.loop_a), fmt_time(self.p.loop_b))).monospace().color(MUTED)); }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button("?").on_hover_text(tip(ctx, "Keyboard shortcuts", Act::Help)).clicked() { self.show_help = !self.show_help; }
-                    ui.selectable_value(&mut self.mode, Mode::Assisted, "Assisted").on_hover_text(tip(ctx, "Switch mode", Act::ToggleMode));
-                    ui.selectable_value(&mut self.mode, Mode::Minimal, "Minimal").on_hover_text(tip(ctx, "Switch mode", Act::ToggleMode));
                     ui.add_space(8.0);
                     if ui.button("Fit").on_hover_text(tip(ctx, "Fit whole file", Act::Fit)).clicked() { self.run(Act::Fit); }
                     if ui.button("−").on_hover_text(tip(ctx, "Zoom out", Act::ZoomOut)).clicked() { self.run(Act::ZoomOut); }
@@ -965,7 +874,7 @@ impl App {
                 caption(ui, "Speed");
                 if ui.add(egui::Slider::new(&mut sp, 25.0..=200.0).suffix("%").integer()).changed() { self.p.speed = sp / 100.0; self.dirty = true; }
                 if ui.small_button("Reset").on_hover_text(tip(ctx, "Reset speed", Act::SpeedReset)).clicked() { self.run(Act::SpeedReset); }
-                if assisted && self.show_tuning {
+                if self.show_tuning {
                     ui.add_space(12.0);
                     caption(ui, "Pitch");
                     let mut ch = ui.add(egui::Slider::new(&mut self.semis, -12..=12).suffix(" st")).changed();
@@ -983,7 +892,7 @@ impl App {
 
         egui::TopBottomPanel::bottom("status").frame(egui::Frame::none().fill(PANEL).inner_margin(egui::Margin::symmetric(12.0, 5.0))).show(ctx, |ui| {
             ui.horizontal(|ui| {
-                if assisted { ui.label(self.current_info()); }
+                ui.label(self.current_info());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(egui::RichText::new(&self.status).weak());
                     if let Some(a) = &self.audio { ui.label(egui::RichText::new(format!("{} Hz", a.sr)).weak()); }
@@ -993,11 +902,11 @@ impl App {
         });
 
         egui::SidePanel::right("side").default_width(300.0).frame(egui::Frame::none().fill(PANEL).inner_margin(12.0)).show(ctx, |ui| {
-            if (!assisted && self.tab == Tab::Chords) || (!self.show_eq && self.tab == Tab::Eq) { self.tab = Tab::Markers; }
+            if !self.show_eq && self.tab == Tab::Eq { self.tab = Tab::Markers; }
             ui.horizontal(|ui| {
-                for (t, n) in [(Tab::Markers, "Markers"), (Tab::Eq, "EQ"), (Tab::Chords, "Chords"), (Tab::Notes, "Notes")] {
-                    if (!assisted && t == Tab::Chords) || (!self.show_eq && t == Tab::Eq) { continue; }
-                    let a = match t { Tab::Markers => Act::TabMarkers, Tab::Eq => Act::TabEq, Tab::Chords => Act::TabChords, Tab::Notes => Act::TabNotes };
+                for (t, n) in [(Tab::Markers, "Markers"), (Tab::Eq, "EQ"), (Tab::Notes, "Notes")] {
+                    if !self.show_eq && t == Tab::Eq { continue; }
+                    let a = match t { Tab::Markers => Act::TabMarkers, Tab::Eq => Act::TabEq, Tab::Notes => Act::TabNotes };
                     if ui.selectable_label(self.tab == t, n).on_hover_text(tip(ctx, n, a)).clicked() { self.tab = t; }
                 }
             });
@@ -1005,14 +914,13 @@ impl App {
             match self.tab {
                 Tab::Markers => self.markers_tab(ui),
                 Tab::Eq => self.eq_tab(ui),
-                Tab::Chords => self.chords_tab(ui),
                 Tab::Notes => self.notes_tab(ui),
             }
         });
 
         egui::CentralPanel::default().frame(egui::Frame::none().fill(BG)).show(ctx, |ui| {
             let full = ui.available_rect_before_wrap();
-            let weights = [(self.show_wave || !assisted, 1.0f32), (assisted && self.show_spec, 1.3), (assisted && self.show_roll, 1.7)];
+            let weights = [(self.show_wave, 1.0f32), (self.show_roll, 1.7)];
             let total: f32 = weights.iter().filter(|w| w.0).map(|w| w.1).sum();
             let mut y = full.top();
             for (i, (on, w)) in weights.iter().enumerate() {
@@ -1022,16 +930,6 @@ impl App {
                 y += h;
                 match i {
                     0 => self.waveform(ui, r),
-                    1 => {
-                        self.spectrum(ui, r);
-                        let tg = Rect::from_min_size(pos2(r.right() - 150.0, r.top() + 2.0), vec2(146.0, 18.0));
-                        ui.allocate_ui_at_rect(tg, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.selectable_value(&mut self.live_spec, false, "Spectrogram");
-                                ui.selectable_value(&mut self.live_spec, true, "Live");
-                            });
-                        });
-                    }
                     _ => self.piano_roll(ui, r),
                 }
             }

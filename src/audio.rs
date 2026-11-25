@@ -151,7 +151,6 @@ impl Default for Params {
     }
 }
 
-pub const SCOPE: usize = 4096;
 pub struct Shared {
     pub audio: Option<Arc<Audio>>,
     pub bass: Option<Arc<Audio>>,
@@ -160,8 +159,6 @@ pub struct Shared {
     pub pos: f64,
     pub seek: Option<f64>,
     pub level: f32,
-    pub scope: Vec<f32>,
-    pub scope_i: usize,
     pub tone: (f32, f32),
 }
 
@@ -176,7 +173,7 @@ impl Player {
     pub fn with_stream(start: fn(Arc<Mutex<Shared>>) -> Result<Box<dyn std::any::Any>, String>) -> Self {
         let shared = Arc::new(Mutex::new(Shared {
             audio: None, bass: None, gen: 0, p: Params::default(), pos: 0.0, seek: None, level: 0.0,
-            scope: vec![0.0; SCOPE], scope_i: 0, tone: (0.0, 0.0),
+            tone: (0.0, 0.0),
         }));
         match start(shared.clone()) {
             Ok(s) => Player { shared, _stream: Some(s), status: String::new() },
@@ -355,9 +352,6 @@ impl Engine {
             }
             peak = peak.max(x[0].abs()).max(x[1].abs()); // pre-limiter, so the meter shows overs
             x = [soft_limit(x[0]), soft_limit(x[1])];
-            let i = s.scope_i % SCOPE;
-            s.scope[i] = 0.5 * (x[0] + x[1]);
-            s.scope_i += 1;
             *o = x;
         }
         s.level = peak.max(s.level * 0.9);
