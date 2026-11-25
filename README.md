@@ -10,8 +10,10 @@ Built in Rust with [egui](https://github.com/emilk/egui).
 
 Switch at the top right. Scribe starts in **Minimal**.
 
-- **Minimal:** just the waveform, markers, looping and speed.
-- **Assisted:** adds the spectrogram, piano roll, chord and note readout, pitch shift, EQ/effects and notes.
+- **Minimal:** just the waveform, markers, notes, looping and speed.
+- **Assisted:** adds the spectrogram, piano roll, chord and note readout, pitch shift and a live spectrum.
+
+The **FX & EQ** panel (EQ, reverb, echo, vocal reduction) works in either mode and is hidden until you turn it on under **More**. Its settings stay active while the panel is hidden.
 
 ## Features
 

@@ -94,6 +94,7 @@ struct App {
     show_roll: bool,
     show_tuning: bool,
     mode: Mode,
+    show_fx: bool,
     live_spec: bool,
     semis: i32,
     cents: f32,
@@ -122,7 +123,7 @@ impl App {
         let mut a = App {
             player, audio: None, path: None, name: String::new(), analysis: None, spec_tex: None, rx: None, loader: None,
             p: Params::default(), pos: 0.0, level: 0.0, vstart: 0.0, vlen: 10.0, sel: None, anchor: 0.0, follow: true,
-            show_wave: true, show_spec: true, show_roll: true, show_tuning: true, mode: if shot.is_some() { Mode::Assisted } else { Mode::Minimal }, live_spec: false, semis: 0, cents: 0.0,
+            show_wave: true, show_spec: true, show_roll: true, show_tuning: true, show_fx: false, mode: if shot.is_some() { Mode::Assisted } else { Mode::Minimal }, live_spec: false, semis: 0, cents: 0.0,
             markers: vec![], notes_text: String::new(), tab: Tab::Markers, dirty: false, last_save: Instant::now(),
             status, planner: rustfft::FftPlanner::new(), shot, frame: 0, shot_sent: false,
         };
@@ -644,6 +645,7 @@ impl eframe::App for App {
                     if ui.button("Save markers & notes").clicked() { ui.close_menu(); self.save_sidecar(); }
                     ui.separator();
                     ui.checkbox(&mut self.follow, "Follow playhead");
+                    ui.checkbox(&mut self.show_fx, "FX & EQ panel");
                     if assisted {
                         ui.checkbox(&mut self.show_tuning, "Pitch & level");
                         ui.checkbox(&mut self.show_wave, "Waveform");
@@ -715,13 +717,14 @@ impl eframe::App for App {
         });
 
         egui::SidePanel::right("side").default_width(300.0).frame(egui::Frame::none().fill(PANEL).inner_margin(12.0)).show(ctx, |ui| {
-            if !assisted { self.tab = Tab::Markers; }
-            if assisted { ui.horizontal(|ui| {
+            if (!assisted && self.tab == Tab::Chords) || (!self.show_fx && self.tab == Tab::Fx) { self.tab = Tab::Markers; }
+            ui.horizontal(|ui| {
                 for (t, n) in [(Tab::Markers, "Markers"), (Tab::Fx, "FX & EQ"), (Tab::Chords, "Chords"), (Tab::Notes, "Notes")] {
+                    if (!assisted && t == Tab::Chords) || (!self.show_fx && t == Tab::Fx) { continue; }
                     if ui.selectable_label(self.tab == t, n).clicked() { self.tab = t; }
                 }
             });
-            ui.separator(); }
+            ui.separator();
             match self.tab {
                 Tab::Markers => self.markers_tab(ui),
                 Tab::Fx => self.fx_tab(ui),
