@@ -52,3 +52,7 @@ The UI is tested headlessly: the whole egui frame runs against a stand-in for th
 ```
 
 Produces `dist/Scribe.app` and `dist/Scribe.dmg`. The app is not code-signed or notarized, so other Macs will ask you to right-click ▸ Open on first launch.
+
+## License
+
+AGPL-3.0-only. See [LICENSE](LICENSE).
